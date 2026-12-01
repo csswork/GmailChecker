@@ -1,0 +1,46 @@
+{
+  "manifest_version": 3,
+  "name": "GmailChecker · 网页版",
+  "version": "0.4.5",
+  "minimum_chrome_version": "120",
+  "description": "使用 Chrome 已登录的 Gmail 账号，在后台显示收件箱未读数并提醒新来信。",
+  "permissions": [
+    "scripting",
+    "alarms",
+    "notifications",
+    "offscreen",
+    "storage"
+  ],
+  "host_permissions": [
+    "https://mail.google.com/*"
+  ],
+  "content_scripts": [
+    {
+      "matches": ["https://mail.google.com/mail/*"],
+      "js": ["gmail-live.js"]
+    }
+  ],
+  "content_security_policy": {
+    "extension_pages": "script-src 'self'; object-src 'self'; connect-src 'self' https://mail.google.com"
+  },
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
+  "action": {
+    "default_title": "GmailChecker · 收件提醒",
+    "default_popup": "popup.html",
+    "default_icon": {
+      "16": "icons/idle-16.png",
+      "32": "icons/idle-32.png",
+      "48": "icons/idle-48.png",
+      "128": "icons/idle-128.png"
+    }
+  },
+  "icons": {
+    "16": "icons/mail-16.png",
+    "32": "icons/mail-32.png",
+    "48": "icons/mail-48.png",
+    "128": "icons/mail-128.png"
+  }
+}

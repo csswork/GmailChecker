@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>GmailChecker · 网页版</title>
+  <link rel="stylesheet" href="ui.css">
+  <script type="module" src="popup.js"></script>
+</head>
+<body class="popup">
+  <header class="topbar">
+    <div class="brand">
+      <img id="mail-icon" src="icons/idle-128.png" width="18" height="18" alt="">
+      <span>GmailChecker</span>
+    </div>
+    <button id="primary" type="button" class="primary" disabled>打开 Gmail</button>
+  </header>
+  <main>
+    <section id="inbox" aria-labelledby="inbox-heading" hidden>
+      <div class="inbox-header">
+        <div class="inbox-title">
+          <h1 id="inbox-heading">未读邮件</h1>
+          <span id="unread-count" class="count" hidden></span>
+        </div>
+        <p id="scope" class="scope"></p>
+      </div>
+      <p id="empty" class="empty" role="status" hidden></p>
+      <ul id="messages" class="messages" hidden></ul>
+    </section>
+    <p id="setup" class="setup" hidden></p>
+    <p id="issue" class="note" role="alert" hidden></p>
+  </main>
+  <footer>
+    <div id="connection" class="connection" hidden>
+      <div class="connection-text">
+        <p id="account" class="account"></p>
+        <p id="status" role="status"><span class="dot"></span><span id="status-text">读取状态中…</span></p>
+      </div>
+      <button id="stop" type="button" class="secondary" hidden>停止提醒</button>
+    </div>
+    <div id="controls" class="controls" hidden>
+      <button id="alternate" type="button" class="secondary" hidden></button>
+      <button id="rebind" type="button" class="secondary" hidden>绑定此页</button>
+    </div>
+  </footer>
+  <template id="message-template">
+    <li>
+      <a class="message" target="_blank" rel="noopener noreferrer" title="打开 Gmail 收件箱">
+        <span class="subject" dir="auto"></span>
+        <span class="message-meta"><span class="sender" dir="auto"></span><time></time></span>
+        <span class="summary" dir="auto"></span>
+      </a>
+    </li>
+  </template>
+</body>
+</html>

@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>GmailChecker</title>
+  <link rel="stylesheet" href="ui.css">
+  <script type="module" src="popup.js"></script>
+</head>
+<body class="popup">
+  <header><img src="icons/mail-48.png" width="32" height="32" alt=""><h1>GmailChecker</h1></header>
+  <main>
+    <div id="status" role="status"><span class="dot"></span><span id="status-text">正在读取状态…</span></div>
+    <p id="account" class="account"></p>
+    <p id="detail" class="detail"></p>
+    <p id="gap" class="note" hidden></p>
+    <p id="issue" class="note" role="alert" hidden></p>
+    <div class="controls">
+      <button type="button" id="primary" disabled>连接 Gmail</button>
+      <button type="button" id="reconnect" class="secondary" hidden>重新授权</button>
+      <button type="button" id="disconnect" class="secondary" hidden>断开连接</button>
+    </div>
+    <p class="footer"><a href="setup.html" target="_blank" rel="noopener">连接说明</a></p>
+  </main>
+</body>
+</html>

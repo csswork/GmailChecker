@@ -1,0 +1,167 @@
+:root {
+  color-scheme: light dark;
+  --bg: #fffdfa;
+  --surface: #f8f5f2;
+  --hover: #fff2ef;
+  --text: #282322;
+  --muted: #665e5b;
+  --preview-text: #756b65;
+  --line: #eae3de;
+  --accent: #b53024;
+  --warning: #7b4417;
+  --warning-bg: #fbefdf;
+  font: 13px/1.45 system-ui, sans-serif;
+  color: var(--text);
+  background: var(--bg);
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #211d1c;
+    --surface: #2d2827;
+    --hover: #372725;
+    --text: #f6eeec;
+    --muted: #cbbfbc;
+    --preview-text: #b4a7a3;
+    --line: #473e3d;
+    --accent: #ff9a8f;
+    --warning: #f8c991;
+    --warning-bg: #382c20;
+  }
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body, h1, p { margin: 0; }
+.popup { width: 368px; }
+
+.topbar {
+  min-height: 47px;
+  padding: 7px 13px 7px 16px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  border-bottom: 1px solid var(--line);
+}
+.brand { display: flex; align-items: center; gap: 7px; font-weight: 650; }
+.brand img { display: block; flex: none; }
+button {
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  font: inherit;
+  font-size: 12px;
+  padding: 4px 7px;
+  white-space: nowrap;
+}
+button:hover { background: var(--hover); color: var(--text); }
+button:disabled { opacity: .65; cursor: wait; }
+button.primary {
+  background: var(--surface);
+  border-color: var(--line);
+  color: var(--text);
+  padding: 4px 9px;
+  font-weight: 600;
+}
+button.primary:hover { background: var(--hover); }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+.inbox-header {
+  padding: 13px 16px 9px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.inbox-title { display: flex; align-items: center; gap: 7px; }
+h1 { font-size: 17px; font-weight: 690; line-height: 1.4; }
+.count {
+  min-width: 20px;
+  padding: 0 5px;
+  border-radius: 5px;
+  background: var(--surface);
+  color: var(--muted);
+  font: 600 11px/19px system-ui, sans-serif;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+.scope { color: var(--muted); font-size: 11px; }
+.messages {
+  list-style: none;
+  margin: 0;
+  padding: 0 10px 5px;
+  max-height: 356px;
+  overflow: auto;
+  scrollbar-width: thin;
+}
+.messages li + li { border-top: 1px solid var(--line); }
+.message {
+  display: block;
+  padding: 11px 8px 12px;
+  border-radius: 6px;
+  color: inherit;
+  text-decoration: none;
+}
+.message:hover, .message:focus-visible { background: var(--hover); }
+.message:focus-visible { outline-offset: -2px; }
+.subject, .summary {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+.subject {
+  font-size: 15px;
+  font-weight: 750;
+  line-height: 1.32;
+}
+.message-meta {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 4px;
+  color: var(--muted);
+  font-size: 11px;
+}
+.sender, .account {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sender { font-weight: 550; }
+time { flex: none; color: var(--preview-text); font-variant-numeric: tabular-nums; }
+.summary {
+  margin-top: 5px;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--preview-text);
+}
+.empty { padding: 20px 16px 27px; text-align: center; }
+.empty, .setup { color: var(--muted); font-size: 12px; }
+.setup { padding: 15px 16px; }
+.note {
+  margin: 0 12px 9px;
+  padding: 7px 9px;
+  border-radius: 6px;
+  background: var(--warning-bg);
+  color: var(--warning);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+footer { background: var(--surface); }
+.connection {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px 8px 16px;
+  border-top: 1px solid var(--line);
+}
+.connection-text { min-width: 0; flex: 1; }
+.account { font-size: 11px; font-weight: 600; }
+#status { display: flex; align-items: center; gap: 5px; color: var(--muted); font-size: 10.5px; }
+.dot { width: 5px; height: 5px; flex: none; border-radius: 50%; background: var(--accent); }
+.attention .dot { background: var(--warning); }
+.controls { padding: 3px 10px; border-top: 1px solid var(--line); }
