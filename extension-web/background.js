@@ -6,6 +6,10 @@ import { readFeed, scanFeed } from "./feed.js";
 import { playNotificationSound } from "./notification-sound.js";
 import { pageReads, unreadDisplay } from "./unread-display.js";
 
+import { serviceOrigin } from "./service-origin.js";
+import { beginConnection, exchangeConnection, finishDisconnect, getAccess, configurePush } from "./api-connection.js";
+import { gmailApi, scanApi } from "./api-inbox.js";
+
 const local = chrome.storage.local;
 const session = chrome.storage.session;
 const ALARM = "check-pinned-inbox";
@@ -26,8 +30,11 @@ function runDisplay(task) {
   displayTail = result.catch(() => {});
   return result;
 }
-async function timer() {
-  if (!await chrome.alarms.get(ALARM)) await chrome.alarms.create(ALARM, { periodInMinutes: 1 });
+async function timer(minutes = 1) {
+  const alarm = await chrome.alarms.get(ALARM);
+  if (!alarm || (alarm.periodInMinutes && alarm.periodInMinutes !== minutes)) {
+    await chrome.alarms.create(ALARM, { periodInMinutes: minutes });
+  }
 }
 async function inspect(tab, email = null) {
   if (tab.discarded || tab.frozen) throw Error("固定标签页已休眠，点击该标签页即可恢复。");
@@ -133,9 +140,65 @@ async function checkFeed(watch, pending, fromPage = false) {
   await saveCheck(scanFeed(watch, snapshot, started, fromPage));
 }
 
-async function check(pageEmail) {
-  const { watch, pending } = await local.get(["watch", "pending"]);
+async function checkApi(state) {
+  const { apiBinding, watch, pending, apiActivating, needsAuth, pushReady, pushRetry } = state;
+  await timer(pushReady ? 5 : 1);
+  if (needsAuth) throw Error("授权已失效，请重新连接 Gmail。");
+  if (!apiBinding) throw Error("缺少邮箱连接，请重新连接 Gmail。");
+  const previous = watch?.mode === "api" && watch.email === apiBinding.email ? watch : null;
+  const { unreadPreview } = await session.get("unreadPreview");
+  const api = gmailApi(force => getAccess(apiBinding, force));
+  const { next, snapshot, arrivals } = await scanApi(api, previous, apiBinding.email, unreadPreview);
+  if (pending) await deliver(pending);
+  await runDisplay(async () => {
+    await session.remove(["tabId", "sourceId", "unreadFeed", "liveReads"]);
+    await session.set({ unreadPreview: snapshot });
+    await showUnread({ sidebar: snapshot.count }, "主要收件箱");
+  });
+  await saveCheck({ next, arrivals });
+  if (apiActivating) await local.remove("apiActivating");
+  const enabled = await configurePush(apiBinding, pushReady, pushRetry);
+  await timer(enabled ? 5 : 1);
+}
+
+async function check(pageEmail, manual = false) {
+  const state = await local.get(["watch", "pending", "apiBinding", "apiActivating", "needsAuth", "pushReady", "pushRetry", "disconnectKey", "apiRetry"]);
+  const { watch, pending } = state;
+  if (state.disconnectKey) {
+    await finishDisconnect(state.disconnectKey);
+    if (!watch) {
+      await local.remove("issue");
+      await chrome.alarms.clear(ALARM);
+    }
+  }
   if (pageEmail && watch?.email !== pageEmail) return;
+  if (state.apiActivating || watch?.mode === "api") {
+    const migrating = watch && watch.mode !== "api";
+    if (!manual && state.apiRetry?.after > Date.now()) {
+      if (migrating) await checkWeb(watch, pending, pageEmail);
+      return;
+    }
+    try {
+      await checkApi(state);
+      if (state.apiRetry) await local.remove("apiRetry");
+    } catch (error) {
+      if (error.status === 429 || error.status >= 500 ||
+          ["TimeoutError", "TypeError"].includes(error.name)) {
+        const delay = Math.min((state.apiRetry?.delay || 30000) * 2, 900000);
+        await local.set({ apiRetry: { after: Date.now() + delay, delay } });
+      }
+      // An unsuccessful first API snapshot must not suspend an existing website watch.
+      if (migrating && (await local.get("watch")).watch?.mode !== "api") {
+        await checkWeb(watch, pending, pageEmail);
+      }
+      throw error;
+    }
+    return;
+  }
+  return checkWeb(watch, pending, pageEmail);
+}
+
+async function checkWeb(watch, pending, pageEmail) {
   if (!watch) return Promise.all([showUnread(), session.remove("unreadPreview")]);
   await timer();
   if (watch.mode === "feed") {
@@ -196,13 +259,21 @@ async function connect() {
 }
 
 async function stop() {
-  await local.remove(["watch", "issue", "pending"]);
+  const { apiBinding, connectFlow, disconnectKey } = await local.get(["apiBinding", "connectFlow", "disconnectKey"]);
+  const key = apiBinding?.key || connectFlow?.key || disconnectKey;
+  if (key) {
+    await timer();
+    await local.set({ disconnectKey: key, watch: null, pending: null, apiBinding: null, apiActivating: false });
+  }
+  await local.remove(["watch", "issue", "pending", "apiBinding", "connectFlow", "apiActivating", "needsAuth", "pushReady", "pushRetry", "apiRetry"]);
+  await session.remove("apiAccess");
   await runDisplay(async () => {
     await showUnread();
     await session.remove(["tabId", "sourceId", "unreadPreview", "unreadFeed", "liveReads"]);
   });
-  await chrome.alarms.clear(ALARM);
   for (const id of Object.keys(await chrome.notifications.getAll())) await chrome.notifications.clear(id);
+  if (key) await finishDisconnect(key);
+  await chrome.alarms.clear(ALARM);
 }
 
 function wake() { void run(check).catch(() => {}); }
@@ -257,7 +328,43 @@ chrome.notifications.onClicked.addListener(id => {
   }).catch(() => {});
 });
 
-const actions = new Map([["connect", connect], ["enable-feed", enableFeed], ["check", check], ["stop", stop]]);
+if (serviceOrigin) {
+  void local.setAccessLevel({ accessLevel: "TRUSTED_CONTEXTS" });
+  chrome.runtime.onMessageExternal.addListener((message, sender, reply) => {
+    if (sender.url?.split("?")[0] !== serviceOrigin + "/oauth/callback" || sender.frameId !== 0 ||
+        message?.action !== "oauth-finish" || typeof message.ticket !== "string") return;
+    run(async () => {
+      await exchangeConnection(message);
+      await timer();
+      try { await check(undefined, true); }
+      catch (error) { await local.set({ issue: error.message }); throw error; }
+    }, false).then(() => reply({ ok: true }), error => reply({ ok: false, error: error.message }));
+    return true;
+  });
+  self.addEventListener("online", () => {
+    void run(async () => {
+      await local.remove("apiRetry");
+      await check();
+    }).catch(() => {});
+  });
+  let pushCheck;
+  self.addEventListener("push", event => {
+    // One additional sync handles events that arrive while an older sync is running.
+    if (!pushCheck) pushCheck = run(async () => {
+      pushCheck = undefined;
+      const { watch } = await local.get("watch");
+      if (watch?.mode === "api") await check();
+    });
+    event.waitUntil(pushCheck.catch(() => {}));
+  });
+  self.addEventListener("pushsubscriptionchange", event => event.waitUntil(run(async () => {
+    await local.remove(["pushRetry", "pushReady"]);
+    await check();
+  })));
+}
+
+const actions = new Map([["connect", connect], ["enable-feed", enableFeed], ["check", () => check(undefined, true)], ["stop", stop]]);
+if (serviceOrigin) actions.set("authorize", beginConnection);
 chrome.runtime.onMessage.addListener((message, sender, reply) => {
   if (message?.action === "gmail-changed" && sender.id === chrome.runtime.id &&
       sender.frameId === 0 && sender.tab && sender.url?.startsWith(gmail) &&
@@ -268,6 +375,12 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
   }
   const action = actions.get(message?.action);
   if (sender.url !== popup || !action) return;
-  run(action, message.action !== "enable-feed").then(() => reply({ ok: true }), error => reply({ ok: false, error: error.message }));
+  run(async () => {
+    if (message.action === "connect" || message.action === "enable-feed") {
+      const { apiBinding } = await local.get("apiBinding");
+      if (apiBinding) throw Error("请先断开独立授权连接。");
+    }
+    return action();
+  }, message.action !== "enable-feed").then(() => reply({ ok: true }), error => reply({ ok: false, error: error.message }));
   return true;
 });

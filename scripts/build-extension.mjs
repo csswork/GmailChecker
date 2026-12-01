@@ -1,0 +1,28 @@
+import { copyFile, cp, mkdir, readFile, writeFile } from "node:fs/promises";
+
+import { resolve } from "node:path";
+import { pathToFileURL } from "node:url";
+
+const url = new URL(process.argv[2]);
+if (url.href !== url.origin + "/" || (url.protocol !== "https:" &&
+    !(url.protocol === "http:" && url.hostname === "localhost"))) {
+  throw Error("请输入 HTTPS 服务源地址，本地开发可使用 http://localhost:8787。");
+}
+const root = new URL("../", import.meta.url);
+const target = process.argv[3] ? pathToFileURL(resolve(process.argv[3]) + "/") : new URL("dist/GmailChecker/", root);
+await mkdir(target, { recursive: true });
+await cp(new URL("extension-web/", root), target, { recursive: true });
+await copyFile(new URL("LICENSE", root), new URL("LICENSE", target));
+const manifestFile = new URL("manifest.json", target);
+const manifest = JSON.parse(await readFile(manifestFile, "utf8"));
+manifest.name = "GmailChecker";
+manifest.description = "连接 Gmail，在退出网页版后继续查看主要收件箱未读数和新来信。";
+const gmail = "https://gmail.googleapis.com";
+const match = url.protocol + "//" + url.hostname + "/*";
+manifest.host_permissions.push(gmail + "/*", match);
+manifest.externally_connectable = { matches: [match] };
+manifest.content_security_policy.extension_pages += " " + gmail + " " + url.origin;
+await writeFile(manifestFile, JSON.stringify(manifest, null, 2) + "\n");
+await writeFile(new URL("service-origin.js", target),
+  "export const serviceOrigin = " + JSON.stringify(url.origin) + ";\n");
+console.log(target.pathname);

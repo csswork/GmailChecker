@@ -1,3 +1,4 @@
+import { serviceOrigin } from "./service-origin.js";
 import { isInboxUrl } from "./tabs.js";
 
 const $ = id => document.getElementById(id);
@@ -74,8 +75,8 @@ function renderMessages(watch, preview, issue, inboxUrl) {
 
 async function render() {
   const current = ++revision;
-  const [{ watch, issue }, { hasUnread, tabId, sourceId, unreadPreview }, [tab]] = await Promise.all([
-    chrome.storage.local.get(["watch", "issue"]),
+  const [{ watch, issue, needsAuth, apiActivating, pushReady }, { hasUnread, tabId, sourceId, unreadPreview }, [tab]] = await Promise.all([
+    chrome.storage.local.get(["watch", "issue", "needsAuth", "apiActivating", "pushReady"]),
     chrome.storage.session.get(["hasUnread", "tabId", "sourceId", "unreadPreview"]),
     chrome.tabs.query({ active: true, lastFocusedWindow: true })
   ]);
@@ -84,31 +85,36 @@ async function render() {
   const onInbox = isInboxUrl(tab?.url);
   const feed = watch?.mode === "feed";
   openUrl = "https://mail.google.com/mail/" + (watch ? "?authuser=" + encodeURIComponent(watch.email) : "") + "#inbox";
-  action = watch ? "check" : onInbox ? "enable-feed" : "open";
+  const api = watch?.mode === "api";
+  action = onInbox ? "enable-feed" : "open";
+  if (watch || apiActivating) action = "check";
+  if (serviceOrigin && (needsAuth || (!watch && !apiActivating))) action = "authorize";
   const pageStatus = sourceId != null && sourceId !== tabId ? "同账号收件箱" : "固定标签页提醒";
-  const monitoring = feed ? "后台提醒已开启" : pageStatus;
+  const monitoring = api ? (pushReady ? "已连接 · 推送提醒" : "已连接 · 定时检查") : feed ? "后台提醒已开启" : pageStatus;
   const checked = watch?.lastCheck ? " · 更新于 " + formatTime(watch.lastCheck) : "";
-  $("scope").textContent = feed ? "主要收件箱" : "收件箱";
-  $("connection").hidden = !watch;
-  $("status-text").textContent = (issue ? "提醒待恢复" : monitoring) + checked;
+  $("scope").textContent = feed || api ? "主要收件箱" : "收件箱";
+  $("status-text").textContent = (issue ? "提醒待恢复" : apiActivating ? "正在连接 Gmail" : monitoring) + checked;
   $("status").className = issue ? "attention" : "connected";
   $("account").textContent = watch?.email || "";
   $("account").title = watch?.email || "";
   $("setup").hidden = Boolean(watch);
-  $("setup").textContent = onInbox
+  $("setup").textContent = serviceOrigin ? "连接 Gmail 后，退出网页版也能查看未读邮件。" : onInbox
     ? "开启后台提醒后，可在这里查看主要收件箱的未读邮件。"
     : "打开已登录的 Gmail 收件箱，再回来开启提醒。";
   renderMessages(watch, unreadPreview, issue, openUrl);
-  $("primary").textContent = busy ? "处理中…" : { check: "立即检查", "enable-feed": "开启后台提醒", open: "打开 Gmail" }[action];
-  const offerFeed = watch && !feed;
-  $("alternate").hidden = !offerFeed && !onInbox;
+  $("primary").textContent = busy ? "处理中…" : { authorize: needsAuth ? "重新连接 Gmail" : "连接 Gmail", check: "立即检查", "enable-feed": "开启后台提醒", open: "打开 Gmail" }[action];
+  const offerFeed = watch && !feed && !api;
+  $("alternate").hidden = api || apiActivating || (!offerFeed && !onInbox);
   $("alternate").textContent = offerFeed ? "切换到无标签页提醒" : "使用固定标签页提醒";
   $("alternate").dataset.action = offerFeed ? "enable-feed" : "connect";
-  $("stop").hidden = !watch;
-  $("rebind").hidden = !(watch && issue);
+  $("stop").hidden = !watch && !apiActivating;
+  $("stop").textContent = api || apiActivating ? "断开 Gmail" : "停止提醒";
+  $("connection").hidden = !watch && !apiActivating;
+  $("rebind").hidden = api || apiActivating || !(watch && issue);
   $("rebind").textContent = onInbox ? "绑定此页" : "打开收件箱";
   $("rebind").dataset.action = onInbox ? (feed ? "enable-feed" : "connect") : "open";
-  $("controls").hidden = $("alternate").hidden && $("rebind").hidden;
+  $("authorize").hidden = !serviceOrigin || !watch || api || action === "authorize";
+  $("controls").hidden = $("authorize").hidden && $("alternate").hidden && $("rebind").hidden;
   showIssue(issue);
   for (const button of document.querySelectorAll("button")) button.disabled = busy;
 }
@@ -128,12 +134,13 @@ async function act(command) {
   await render();
   if (error) showIssue(error);
 }
+$("authorize").onclick = () => act("authorize");
 $("primary").onclick = () => act(action);
 $("alternate").onclick = () => act($("alternate").dataset.action);
 $("rebind").onclick = () => act($("rebind").dataset.action);
 $("stop").onclick = () => act("stop");
 chrome.storage.onChanged.addListener((changes, area) => {
-  if (area === "local" && (changes.watch || changes.issue) ||
+  if (area === "local" && (changes.watch || changes.issue || changes.needsAuth || changes.pushReady || changes.apiActivating) ||
       area === "session" && (changes.hasUnread || changes.tabId || changes.sourceId || changes.unreadPreview)) void render();
 });
 void render();

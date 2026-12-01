@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "GmailChecker · 网页版",
-  "version": "0.4.5",
+  "version": "0.5.0",
   "minimum_chrome_version": "120",
   "description": "使用 Chrome 已登录的 Gmail 账号，在后台显示收件箱未读数并提醒新来信。",
   "permissions": [
