@@ -26,7 +26,7 @@ test("an empty Gmail messages.list response displays zero unread messages", asyn
     return new Response(null, { status: 204 });
   });
   const { snapshot, arrivals } = await scanApi(gmailApi(async () => "token"), null, email);
-  assert.deepEqual(snapshot, { email, cursor: "25", count: "0", entries: [] });
+  assert.deepEqual(snapshot, { email, cursor: "25", query: "in:inbox category:primary is:unread", count: "0", entries: [] });
   assert.deepEqual(arrivals, []);
   assert.equal(fetch.mock.callCount(), 2);
 });

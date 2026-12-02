@@ -1,6 +1,7 @@
 export const accountKey = email => "apiAccount:" + email;
 export const previewKey = email => "apiPreview:" + email;
 export const accessKey = email => "apiAccess:" + email;
+export const recentKey = email => "apiRecent:" + email;
 
 export async function readApiAccounts() {
   const local = chrome.storage.local;

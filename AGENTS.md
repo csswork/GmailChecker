@@ -19,6 +19,6 @@ node --test tests/*.test.mjs server/broker.test.js
 
 安装测试用 Chromium 后，执行 `npm --prefix server run test:browser`。也可以用 `CHROME_BIN` 指定 Chrome for Testing。用模拟 Gmail 测试发信和回复。
 
-构建发行包时，执行 `node scripts/build-extension.mjs https://oauth.example.com`，并换成实际服务源。服务端 `EXTENSION_ID` 必须与发行包在 Chrome 中的 ID 一致。
+构建发行包时，执行 `node scripts/build-extension.mjs https://oauth.example.com`，并换成实际服务源。服务端 `EXTENSION_ID` 必须与扩展 ID 一致。`extension/manifest.json` 的 `key` 固定了这个 ID，不要修改或删除它。
 
-本机 OAuth 配置见 [本地配置指南](docs/local-setup.html)，生产环境变量见 [授权服务文档](server/README.md)。将 `server/.env`、OAuth 密钥、令牌和 SQLite 文件留在本地或部署环境。
+本机 OAuth 配置见 [本地配置指南](docs/local-setup.html)，生产环境变量见 [授权服务文档](server/README.md)。部署到 Google Cloud 虚拟机见 [部署指南](deploy/gcp/README.md)。将 `server/.env`、OAuth 密钥、令牌和 SQLite 文件留在本地或部署环境。

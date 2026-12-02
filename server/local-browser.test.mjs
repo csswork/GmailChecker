@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { randomBytes, createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
-import { mkdtemp, rm, realpath } from "node:fs/promises";
+import { mkdtemp, readFile, rm, realpath } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -14,6 +14,10 @@ import { chromium } from "playwright-core";
 import { createHttp } from "./http.js";
 import { createBroker } from "./broker.js";
 import { modifyScope, scope, fail } from "./google.js";
+
+// The manifest's public key pins the extension ID on every machine.
+const extensionIdFromKey = key => createHash("sha256").update(Buffer.from(key, "base64")).digest("hex").slice(0, 32)
+  .replace(/[0-9a-f]/g, c => String.fromCharCode(97 + parseInt(c, 16)));
 
 async function listen(server) {
   await new Promise((resolve, reject) => server.once("error", reject).listen(0, "127.0.0.1", resolve));
@@ -32,7 +36,7 @@ test("real Chrome popup, multi-account OAuth, silent refresh, Pub/Sub fanout, re
   let context;
   const target = join(root, "extension");
   const config = { origin: "http://localhost", topic: "fixture-topic", subscription: "fixture-sub", vapidPublic: webpush.generateVAPIDKeys().publicKey, database: join(root, "test.sqlite"), key: randomBytes(32),
-    extensionId: createHash("sha256").update(target).digest("hex").slice(0, 32).replace(/[0-9a-f]/g, c => String.fromCharCode(97 + parseInt(c, 16))) };
+    extensionId: extensionIdFromKey(JSON.parse(await readFile(new URL("../extension/manifest.json", import.meta.url))).key) };
   const first = "fixture@example.test", second = "other@example.test";
   const tokens = new Map();
   const revokedAccounts = new Set();
@@ -111,6 +115,10 @@ test("real Chrome popup, multi-account OAuth, silent refresh, Pub/Sub fanout, re
     )));
     self.fixture = { cursor: 10, unread: false, rejectToken: false };
     self.other = { cursor: 10, unread: true, labels: ["UNREAD"] };
+    // Recent mail for the side panel: newest first, 12 hours apart, every third unread, every fourth starred.
+    self.recent = Array.from({ length: 30 }, (_, i) => ({ id: "r" + i, subject: i === 7 ? "Quarterly report" : "Recent " + i,
+      time: Date.now() - i * 43200000, labels: ["INBOX", ...(i % 3 === 0 ? ["UNREAD"] : []), ...(i % 4 === 1 ? ["STARRED"] : [])] }));
+    self.recentQueries = [];
     globalThis.fetch = (url, options) => {
       const u = new URL(url instanceof Request ? url.url : url, self.location.href);
       if (u.hostname !== "gmail.googleapis.com") return realFetch(url, options);
@@ -131,8 +139,42 @@ test("real Chrome popup, multi-account OAuth, silent refresh, Pub/Sub fanout, re
         }
       }
       if (path === "messages/already-read") body = { labelIds: ["INBOX"], payload: {headers: [{name:"From",value:"Bob"}]} };
-      if (path === "messages") {
-        if (u.searchParams.get("q") !== "in:inbox category:primary is:unread") throw Error("incorrect query");
+      const recentId = path?.match(/^messages\/(r\d+)(\/modify)?$/);
+      // The side panel pages by 25; unread counting reads up to 500 at a time.
+      if (path === "messages" && u.searchParams.get("maxResults") === "25") {
+        if (account !== "fixture@example.test") throw Error("wrong mailbox for recent mail");
+        const q = u.searchParams.get("q");
+        self.recentQueries.push(q);
+        const match = q.match(/^(?:in:inbox category:primary|is:starred)( -?is:unread)?(?: (.*))?$/);
+        if (!match) throw Error("incorrect recent query");
+        const state = match[1]?.trim();
+        const terms = (match[2] || "").toLowerCase();
+        const matches = self.recent.filter(mail => (q.startsWith("is:starred") ? mail.labels.includes("STARRED")
+          : mail.labels.includes("INBOX") && (!state || (state === "is:unread") === mail.labels.includes("UNREAD"))) &&
+          mail.subject.toLowerCase().includes(terms));
+        const start = Number(u.searchParams.get("pageToken") || 0);
+        const size = Number(u.searchParams.get("maxResults"));
+        if (!matches.length) return Promise.resolve(new Response(null, { status: 204 }));
+        body = { messages: matches.slice(start, start + size).map(mail => ({ id: mail.id })),
+          ...(start + size < matches.length && { nextPageToken: String(start + size) }) };
+      } else if (recentId && recentId[2]) {
+        if (options.method !== "POST" || account !== "fixture@example.test") throw Error("wrong mailbox for label edit");
+        const mail = self.recent.find(item => item.id === recentId[1]);
+        const update = JSON.parse(options.body);
+        mail.labels = [...new Set([...mail.labels, ...(update.addLabelIds || [])])]
+          .filter(label => !(update.removeLabelIds || []).includes(label));
+        body = { id: mail.id, labelIds: mail.labels };
+      } else if (recentId) {
+        self.recentGets = (self.recentGets || 0) + 1;
+        const mail = self.recent.find(item => item.id === recentId[1]);
+        body = { id: mail.id, threadId: "thread-" + mail.id, labelIds: mail.labels, internalDate: String(mail.time),
+          snippet: "Snippet " + mail.id, payload: { mimeType: "text/plain", body: { data: btoa("Recent body " + mail.id) },
+            headers: [{ name: "From", value: "Recent Sender <recent@example.test>" }, { name: "Subject", value: mail.subject },
+              { name: "Message-ID", value: "<" + mail.id + "@example.test>" }] } };
+      } else if (path === "messages") {
+        const q = u.searchParams.get("q");
+        if (!/^in:inbox (?:category:\w+|\{[\w: ]+\}) is:unread$/.test(q)) throw Error("incorrect query");
+        if (account === "fixture@example.test") (self.scanQueries ||= []).push(q);
         const ids = account === "other@example.test" ? (f.labels.includes("UNREAD") ? ["abc", "def"] : ["def"]) : f.unread ? ["abc"] : [];
         if (!ids.length) return Promise.resolve(new Response(null, { status: 204 }));
         body = { messages: ids.map(id => ({id})) };
@@ -182,12 +224,18 @@ test("real Chrome popup, multi-account OAuth, silent refresh, Pub/Sub fanout, re
     const waiting = context.waitForEvent("page", {timeout:5000});
     await popup.getByRole("button", {name, exact:true}).click();
     const connected = await waiting;
+    const closed = connected.waitForEvent("close", {timeout:12000});
     try {
-      await connected.getByText("Gmail 已连接，可以关闭此页。", {exact:true}).waitFor({timeout:8000});
-    } catch {
+      await connected.getByRole("heading", {name:"Gmail 已连接", exact:true}).waitFor({timeout:8000});
+      assert.equal(await connected.getByRole("status").textContent(), "此页即将自动关闭。");
+      // The stylesheet is same-origin, so the strict CSP still applies it.
+      assert.equal(await connected.locator("body").evaluate(body => getComputedStyle(body).display), "grid");
+    } catch (error) {
+      if (connected.isClosed()) throw error;
       throw Error("授权结果：" + await connected.locator("body").innerText() + " / " + await popup.locator("#issue").textContent());
     }
-    await connected.close();
+    // The extension closes the callback tab itself after a successful connection.
+    await closed;
   }
   await authorize("连接 Gmail");
   assert.equal(authorizationScope, modifyScope);
@@ -214,6 +262,9 @@ test("real Chrome popup, multi-account OAuth, silent refresh, Pub/Sub fanout, re
   await worker.evaluate(() => Object.assign(self.fixture, {cursor:12, unread:false}));
   await sendNotice();
   await wait(async () => await popup.locator("#unread-count").textContent() === "0");
+  const openSettings = () => popup.getByRole("button", {name:"设置", exact:true}).click();
+  const closeSettings = () => popup.getByRole("button", {name:"返回收件箱", exact:true}).click();
+  await openSettings();
   await popup.getByRole("button", {name:"提醒全部收件箱新信（含已读）"}).click();
   await popup.getByRole("button", {name:"仅提醒主要收件箱未读新信"}).waitFor();
   await worker.evaluate(() => Object.assign(self.fixture, {cursor:13, unread:false}));
@@ -223,6 +274,24 @@ test("real Chrome popup, multi-account OAuth, silent refresh, Pub/Sub fanout, re
   assert.equal(await popup.locator("#unread-count").textContent(), "0");
   await popup.getByRole("button", {name:"仅提醒主要收件箱未读新信"}).click();
   await popup.getByRole("button", {name:"提醒全部收件箱新信（含已读）"}).waitFor();
+  // Inbox categories: Primary by default, chosen per account, at least one kept.
+  const category = name => popup.getByRole("checkbox", {name, exact:true});
+  assert.equal(await category("主要").isChecked(), true);
+  assert.equal(await category("社交").isChecked(), false);
+  await category("社交").check();
+  await wait(async () => (await worker.evaluate(() => self.scanQueries)).at(-1) === "in:inbox {category:primary category:social} is:unread");
+  await wait(async () => await popup.locator("#scope").textContent() === "主要、社交");
+  await category("主要").uncheck();
+  await wait(async () => (await worker.evaluate(() => self.scanQueries)).at(-1) === "in:inbox category:social is:unread");
+  await category("社交").click();
+  await popup.getByRole("alert").filter({hasText:"请至少选择一个收件箱分类。"}).waitFor();
+  assert.equal(await category("社交").isChecked(), true);
+  await category("主要").check();
+  await wait(async () => await category("社交").isEnabled());
+  await category("社交").uncheck();
+  await wait(async () => await popup.locator("#scope").textContent() === "主要收件箱");
+  assert.equal((await worker.evaluate(() => self.scanQueries)).at(-1), "in:inbox category:primary is:unread");
+  await closeSettings();
   await worker.evaluate(() => { self.fixture.offline = true; });
   await sendNotice();
   await wait(async () => Boolean(await worker.evaluate(async () => (await chrome.storage.local.get("apiAccount:fixture@example.test"))["apiAccount:fixture@example.test"]?.retry)));
@@ -245,14 +314,70 @@ test("real Chrome popup, multi-account OAuth, silent refresh, Pub/Sub fanout, re
   });
   await popup.getByRole("button", {name:"立即检查",exact:true}).click();
   await wait(async () => await worker.evaluate(async () => (await chrome.alarms.get("check-pinned-inbox")).periodInMinutes) === 1);
+
+  // Side panel: recent mail list, day groups, infinite scroll, filters, search and the reader.
+  const panel = await context.newPage();
+  await panel.goto("chrome-extension://" + config.extensionId + "/sidepanel.html");
+  const rows = panel.locator(".message");
+  const subjects = () => rows.locator(".subject").allTextContents();
+  await wait(async () => await rows.count() === 25);
+  assert.equal((await subjects())[0], "Recent 0");
+  assert.deepEqual(await panel.locator(".day").allTextContents(), ["今天", "昨天", "本周", "本月"]);
+  assert.match(await rows.first().getAttribute("href"), /authuser=fixture%40example\.test#all\/thread-r0$/);
+  await panel.locator("#load-more-box").scrollIntoViewIfNeeded();
+  await wait(async () => await rows.count() === 30);
+  await panel.getByText("没有更多邮件了", { exact: true }).waitFor();
+  await panel.getByRole("tab", { name: "未读" }).click();
+  await wait(async () => (await subjects()).join() === "Recent 0,Recent 3,Recent 6,Recent 9,Recent 12,Recent 15,Recent 18,Recent 21,Recent 24,Recent 27");
+  assert.equal(await panel.locator(".message.read").count(), 0);
+  await panel.getByRole("tab", { name: "已读" }).click();
+  await wait(async () => await rows.count() === 20 && await panel.locator(".message.unread").count() === 0);
+  await panel.getByRole("tab", { name: "星标" }).click();
+  await wait(async () => await rows.count() === 8 && await panel.locator(".message .flag").count() === 8);
+  // Switching back and forth on an unchanged mailbox reads no message again.
+  const readsBefore = await worker.evaluate(() => self.recentGets);
+  await panel.getByRole("tab", { name: "未读" }).click();
+  await wait(async () => await rows.count() === 10);
+  await panel.getByRole("tab", { name: "全部" }).click();
+  await wait(async () => await rows.count() === 25);
+  assert.equal(await worker.evaluate(() => self.recentGets), readsBefore);
+  const search = panel.getByRole("searchbox", { name: "搜索邮件" });
+  await search.fill("Quarterly");
+  await search.press("Enter");
+  await wait(async () => (await subjects()).join() === "Quarterly report");
+  await search.fill("no such mail");
+  await search.press("Enter");
+  await panel.getByText("没有找到匹配的邮件", { exact: true }).waitFor();
+  await panel.getByRole("button", { name: "清除搜索" }).click();
+  await wait(async () => await rows.count() === 25);
+  await rows.first().click();
+  const reader = panel.locator("#mail-detail");
+  await reader.getByText("Recent body r0", { exact: true }).waitFor();
+  assert.equal(await reader.locator("#mail-from").textContent(), "recent@example.test");
+  // Opening an unread message in the side panel marks it read.
+  await wait(async () => !(await worker.evaluate(() => self.recent[0].labels)).includes("UNREAD"));
+  await wait(async () => await reader.getByRole("button", { name: "标为已读", exact: true }).count() === 0);
+  await reader.getByRole("button", { name: "加星标", exact: true }).click();
+  await reader.getByRole("button", { name: "取消星标", exact: true }).waitFor();
+  await reader.getByRole("button", { name: "返回列表" }).click();
+  await wait(async () => await rows.first().evaluate(row => row.classList.contains("read")) &&
+    await rows.first().locator(".flag").count() === 1);
+  assert.deepEqual(await worker.evaluate(() => self.recent[0].labels), ["INBOX", "STARRED"]);
+  assert.deepEqual([...new Set(await worker.evaluate(() => self.recentQueries))].sort(),
+    ["in:inbox category:primary", "in:inbox category:primary -is:unread", "in:inbox category:primary Quarterly",
+      "in:inbox category:primary is:unread", "in:inbox category:primary no such mail", "is:starred"]);
+  await panel.close();
   nextEmail = second;
+  await openSettings();
   await authorize("添加 Gmail 账号");
   const picker = popup.getByRole("combobox", { name: "Gmail 账号" });
   await wait(async () => await picker.inputValue() === second && await popup.locator("#unread-count").textContent() === "2");
   const inbox = new URL((await popup.locator(".message").first().getAttribute("href")));
   assert.equal(inbox.searchParams.get("authuser"), second);
   assert.equal(await popup.locator(".subject").first().textContent(), "Other mailbox");
+  await openSettings();
   await authorize("添加 Gmail 账号");
+  await closeSettings();
   assert.equal(await picker.locator("option").count(), 2);
   assert.equal(revokedAccounts.has(second), false);
   await worker.evaluate(() => Object.assign(self.fixture, {cursor:14, unread:true}));
@@ -326,6 +451,7 @@ test("real Chrome popup, multi-account OAuth, silent refresh, Pub/Sub fanout, re
   }, second);
   assert.deepEqual(readonlyResult, { ok:false, error:"请先为这个账号启用邮件操作。" });
   assert.equal(await worker.evaluate(() => self.sentMail.length), 2);
+  await openSettings();
   await popup.getByRole("button", {name:"断开 Gmail"}).click();
   await wait(() => revokedAccounts.has(second));
   await wait(async () => await worker.evaluate(async () => await chrome.action.getBadgeText({}) === "1"));

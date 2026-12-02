@@ -2,6 +2,7 @@
   "manifest_version": 3,
   "name": "GmailChecker",
   "version": "0.9.1",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAuV5LNMh1emlYjSRX2mylE6YcSmboIuoqgU1sn1ENwGRryB9rpa+LcR6ZsBVQPebiEI2vsYCFKlyyLginkzgxXiARDb0Ah2KGvhgkaLdx8TFxOVGapORs2VUEHY/syAFR1Z0VqCLh5Y1kczn7kKF47pw6XruMbHc2sUybO8+nwLRRfNBFK63GBCWeI9RZqU7p+gdc4G3gCuL5+Yfo/si+w2r9mFM5KBXHbMXLEsr1FP/hkUe96ThlNZuzYoEr1YHbWJOC41aMMYHerizjSrVwIQW+1R7MdyoA7Nayc5P6X5JO0Eq6dmSLJQxZ1O1Rug5w5YfSFoDyTQPxMVzy+s8k5QIDAQAB",
   "minimum_chrome_version": "120",
   "description": "查看 Gmail 主要收件箱未读数和新来信；连接 Gmail 后，退出网页也能收到提醒。",
   "permissions": [
@@ -9,7 +10,8 @@
     "alarms",
     "notifications",
     "offscreen",
-    "storage"
+    "storage",
+    "sidePanel"
   ],
   "host_permissions": [
     "https://mail.google.com/*",
@@ -53,5 +55,8 @@
     "matches": [
       "http://localhost/*"
     ]
+  },
+  "side_panel": {
+    "default_path": "sidepanel.html"
   }
 }

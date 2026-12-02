@@ -1,0 +1,28 @@
+[Unit]
+Description=GmailChecker OAuth service
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=gmailchecker
+Group=gmailchecker
+WorkingDirectory=/opt/gmailchecker/server
+EnvironmentFile=/etc/gmailchecker/env
+ExecStart=/usr/local/bin/node index.js
+Restart=on-failure
+RestartSec=5
+UMask=0077
+# The service only needs to write its SQLite database.
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+ReadWritePaths=/var/lib/gmailchecker
+
+[Install]
+WantedBy=multi-user.target

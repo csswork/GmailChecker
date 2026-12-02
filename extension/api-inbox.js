@@ -1,4 +1,8 @@
+import { DEFAULT_CATEGORIES, inboxQuery } from "./categories.js";
+
 const base = "https://gmail.googleapis.com/gmail/v1/users/me/";
+const RATE_LIMITS = ["rateLimitExceeded", "userRateLimitExceeded", "RATE_LIMIT_EXCEEDED"];
+const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 
 export function gmailApi(getAccess) {
   let access;
@@ -13,19 +17,34 @@ export function gmailApi(getAccess) {
       credentials: "omit", redirect: "error", cache: "no-store", signal: AbortSignal.timeout(20000)
     });
     access ??= getAccess();
-    const used = access;
-    let response = await send(await used);
-    if (response.status === 401) {
-      if (used === access) access = getAccess(true);
-      response = await send(await access);
+    let response, reasons;
+    for (let attempt = 0; ; attempt++) {
+      const used = access;
+      response = await send(await used);
+      if (response.status === 401) {
+        if (used === access) access = getAccess(true);
+        response = await send(await access);
+      }
+      if (response.ok) break;
+      reasons = [];
+      if (response.status === 403 || response.status === 400) {
+        const result = await response.json().catch(() => null);
+        reasons = [...(result?.error?.details || []), ...(result?.error?.errors || [])];
+      }
+      // Reads are safe to repeat. Back off when Gmail reports the per-user rate limit.
+      const limited = response.status === 429 || (response.status === 403 &&
+        reasons.some(item => RATE_LIMITS.includes(item.reason)));
+      if (!limited || data !== undefined || attempt >= 2) break;
+      await sleep(1000 * 2 ** attempt + Math.random() * 400);
     }
     if (!response.ok) {
       const operation = data === undefined ? "查询" : "操作";
-      const error = Error("Gmail " + operation + "失败（HTTP " + response.status + "）。");
+      // Name Google's reason (for example rateLimitExceeded or insufficientPermissions) so a 403 can be diagnosed.
+      const reason = reasons.map(item => item.reason).find(value => typeof value === "string" && /^[\w.-]{1,64}$/.test(value));
+      const error = Error("Gmail " + operation + "失败（HTTP " + response.status + (reason ? " · " + reason : "") + "）。");
       error.status = response.status;
+      error.reason = reason;
       if (data !== undefined && response.status === 403) {
-        const result = await response.json().catch(() => null);
-        const reasons = [...(result?.error?.details || []), ...(result?.error?.errors || [])];
         error.scopeDenied = reasons.some(item => ["ACCESS_TOKEN_SCOPE_INSUFFICIENT", "insufficientPermissions"].includes(item.reason));
       }
       throw error;
@@ -63,7 +82,16 @@ export function gmailApi(getAccess) {
     },
     history: (cursor, pageToken) => request("history", { startHistoryId: cursor, maxResults: "500",
       fields: "history(id,messagesAdded/message/id),nextPageToken,historyId", ...(pageToken && { pageToken }) }),
-    list: pageToken => request("messages", { q: "in:inbox category:primary is:unread", maxResults: "500",
+    // Every change since the cursor: label edits carry the message's current labels.
+    changes: (cursor, pageToken) => request("history", { startHistoryId: cursor, maxResults: "500",
+      fields: "history(messagesAdded/message/id,messagesDeleted/message/id,labelsAdded/message(id,labelIds)," +
+        "labelsRemoved/message(id,labelIds)),nextPageToken,historyId", ...(pageToken && { pageToken }) }),
+    search: (q, pageToken) => request("messages", { q, maxResults: "25",
+      fields: "messages/id,nextPageToken", ...(pageToken && { pageToken }) }),
+    overview: id => request("messages/" + encodeURIComponent(id), {
+      format: "full", fields: "id,threadId,labelIds,internalDate,snippet,payload/headers(name,value)"
+    }),
+    list: (pageToken, q = inboxQuery(DEFAULT_CATEGORIES, "is:unread")) => request("messages", { q, maxResults: "500",
       fields: "messages/id,nextPageToken", ...(pageToken && { pageToken }) }),
     // Gmail's metadata format does not guarantee a snippet. Select only these fields
     // from the full representation so no MIME parts, body or attachments are downloaded.
@@ -85,12 +113,14 @@ async function readEntry(api, id) {
   }
 }
 
-export async function scanApi(api, previous, expectedEmail, cached, notifyPrimary = true) {
+export async function scanApi(api, previous, expectedEmail, cached, notifyPrimary = true, categories = DEFAULT_CATEGORIES) {
+  const query = inboxQuery(categories, "is:unread");
   const profile = await api.profile();
   const email = profile.emailAddress?.toLowerCase();
   if (!email || !profile.historyId || email !== expectedEmail.toLowerCase()) throw Error("授权邮箱与绑定邮箱不一致。");
   const next = { mode: "api", email, cursor: profile.historyId, lastCheck: Date.now() };
-  if (previous?.cursor === next.cursor && cached?.email === email && cached.cursor === next.cursor) return { next, snapshot: cached, arrivals: [] };
+  if (previous?.cursor === next.cursor && cached?.email === email && cached.cursor === next.cursor &&
+      (cached.query ?? inboxQuery(DEFAULT_CATEGORIES, "is:unread")) === query) return { next, snapshot: cached, arrivals: [] };
 
   const added = new Set();
   let page;
@@ -113,7 +143,7 @@ export async function scanApi(api, previous, expectedEmail, cached, notifyPrimar
   const ids = new Set();
   page = undefined;
   do {
-    const result = await api.list(page);
+    const result = await api.list(page, query);
     for (const message of result.messages || []) ids.add(message.id);
     page = result.nextPageToken;
   } while (page);
@@ -125,6 +155,95 @@ export async function scanApi(api, previous, expectedEmail, cached, notifyPrimar
       if (entry) entries.set(entry.id, entry);
     }
   }
-  return { next, snapshot: { email, cursor: next.cursor, count: String(ids.size), entries: previewIds.map(id => entries.get(id)).filter(Boolean) },
+  return { next, snapshot: { email, cursor: next.cursor, query, count: String(ids.size), entries: previewIds.map(id => entries.get(id)).filter(Boolean) },
     arrivals: [...added].filter(id => entries.has(id)).map(id => entries.get(id).sender) };
+}
+
+const RECENT_SCOPES = {
+  inbox: categories => inboxQuery(categories),
+  unread: categories => inboxQuery(categories, "is:unread"),
+  read: categories => inboxQuery(categories, "-is:unread"),
+  starred: () => "is:starred"
+};
+const RECENT_LIMIT = 600;
+
+function recentEntry(mail) {
+  const header = name => mail.payload?.headers?.find(h => h.name.toLowerCase() === name)?.value || "";
+  return { id: mail.id, threadId: mail.threadId, sender: header("from").slice(0, 320) || "未知发件人",
+    subject: header("subject").slice(0, 240), summary: (mail.snippet || "").slice(0, 280),
+    time: Number(mail.internalDate), labels: mail.labelIds || [] };
+}
+
+const present = entry => {
+  const { labels, ...rest } = entry;
+  return { ...rest, unread: labels.includes("UNREAD"), starred: labels.includes("STARRED") };
+};
+
+// Bring a cache up to the mailbox's current history. Headers never change, so only label edits and
+// deletions are applied. Any change can move messages between lists, so cached lists are dropped.
+async function syncCache(api, cache, historyId) {
+  if (cache.historyId === historyId) return cache;
+  if (!cache.historyId) return { historyId, lists: {}, entries: {} };
+  const entries = { ...cache.entries };
+  let page;
+  try {
+    do {
+      const result = await api.changes(cache.historyId, page);
+      for (const record of result.history || []) {
+        for (const { message } of record.messagesDeleted || []) delete entries[message.id];
+        for (const { message } of [...(record.labelsAdded || []), ...(record.labelsRemoved || [])]) {
+          if (entries[message.id] && message.labelIds) entries[message.id] = { ...entries[message.id], labels: message.labelIds };
+        }
+      }
+      page = result.nextPageToken;
+    } while (page);
+  } catch (error) {
+    // Gmail keeps history for a limited time. Start over when the cursor has expired.
+    if (error.status === 404) return { historyId, lists: {}, entries: {} };
+    throw error;
+  }
+  return { historyId, lists: {}, entries };
+}
+
+// One page of recent mail for the side panel. Read-only. Unchanged mailboxes are answered from the cache
+// with a single profile request; message headers are fetched once per message.
+export async function recentMessages(api, scope, query, pageToken, store = null, categories = DEFAULT_CATEGORIES) {
+  if (!Object.hasOwn(RECENT_SCOPES, scope)) throw Error("邮件分类无效。");
+  const base = RECENT_SCOPES[scope](categories);
+  if (typeof query !== "string" || query.length > 200) throw Error("搜索内容过长。");
+  if (pageToken !== undefined && (typeof pageToken !== "string" || !/^[\w-]{1,256}$/.test(pageToken))) {
+    throw Error("分页标记无效。");
+  }
+  const terms = query.replace(/[\u0000-\u001f\u007f]+/g, " ").trim();
+  const q = terms ? base + " " + terms : base;
+  const { historyId } = await api.profile();
+  const cache = await syncCache(api, (await store?.load()) || {}, historyId);
+  const key = JSON.stringify([q, pageToken || ""]);
+  try {
+    let list = cache.lists[key];
+    if (!list) {
+      const result = await api.search(q, pageToken);
+      list = { ids: (result.messages || []).map(message => message.id), next: result.nextPageToken || null };
+    }
+    const missing = list.ids.filter(id => !cache.entries[id]);
+    for (let i = 0; i < missing.length; i += 5) {
+      await Promise.all(missing.slice(i, i + 5).map(async id => {
+        try {
+          cache.entries[id] = { ...recentEntry(await api.overview(id)), id };
+        } catch (error) {
+          if (error.status !== 404) throw error;
+        }
+      }));
+    }
+    // Cache the list only once all of its messages are known.
+    cache.lists[key] = list;
+    return { entries: list.ids.filter(id => cache.entries[id]).map(id => present(cache.entries[id])), nextPageToken: list.next };
+  } finally {
+    // Keep listed messages and the newest others, up to a bounded size. Partial progress is saved too.
+    const listed = new Set(Object.values(cache.lists).flatMap(item => item.ids));
+    const kept = Object.values(cache.entries).sort((a, b) => listed.has(b.id) - listed.has(a.id) || b.time - a.time)
+      .slice(0, RECENT_LIMIT);
+    cache.entries = Object.fromEntries(kept.map(entry => [entry.id, entry]));
+    await store?.save(cache);
+  }
 }

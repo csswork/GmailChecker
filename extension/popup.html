@@ -8,94 +8,242 @@
   <script type="module" src="popup.js"></script>
 </head>
 <body class="popup">
-  <header class="topbar">
-    <div class="brand">
-      <img id="mail-icon" src="icons/idle-128.png" width="18" height="18" alt="">
-      <span>GmailChecker</span>
+  <header class="appbar">
+    <div class="appbar-start">
+      <img id="mail-icon" src="icons/idle-128.png" width="22" height="22" alt="">
+      <div class="identity">
+        <span class="brand-name">GmailChecker</span>
+        <p id="account" class="account" hidden></p>
+        <div id="accounts-wrap" class="select-wrap" hidden>
+          <select id="accounts" class="accounts" aria-label="Gmail 账号"></select>
+          <svg class="i" aria-hidden="true"><use href="ui-icons.svg#chevron"/></svg>
+        </div>
+      </div>
     </div>
-    <div class="topbar-actions">
-      <button id="compose-open" type="button" class="primary" hidden>写邮件</button>
-      <button id="primary" type="button" class="primary" disabled>连接 Gmail</button>
+    <div class="appbar-actions">
+      <button id="refresh" type="button" class="icon-btn" aria-label="立即检查" title="立即检查" hidden>
+        <svg class="i" aria-hidden="true"><use href="ui-icons.svg#refresh"/></svg>
+      </button>
+      <button id="compose-open" type="button" class="icon-btn" aria-label="写邮件" title="写邮件" hidden>
+        <svg class="i" aria-hidden="true"><use href="ui-icons.svg#compose"/></svg>
+      </button>
+      <button id="open-panel" type="button" class="icon-btn" aria-label="在侧边栏浏览最近邮件" title="在侧边栏浏览最近邮件" hidden>
+        <svg class="i" aria-hidden="true"><use href="ui-icons.svg#panel"/></svg>
+      </button>
+      <button id="settings-open" type="button" class="icon-btn" aria-label="设置" title="设置" hidden>
+        <svg class="i" aria-hidden="true"><use href="ui-icons.svg#settings"/></svg>
+      </button>
     </div>
   </header>
+
   <main>
-    <section id="inbox" aria-labelledby="inbox-heading" hidden>
-      <div class="inbox-header">
-        <div class="inbox-title">
-          <h1 id="inbox-heading">未读邮件</h1>
-          <span id="unread-count" class="count" hidden></span>
+    <div id="issue-box" class="banner" hidden>
+      <svg class="i" aria-hidden="true"><use href="ui-icons.svg#alert"/></svg>
+      <div class="banner-body">
+        <p id="issue" role="alert"></p>
+        <div id="issue-actions" class="banner-actions" hidden>
+          <button id="rebind" type="button" class="btn-secondary" hidden>绑定此页</button>
         </div>
-        <p id="scope" class="scope"></p>
       </div>
-      <p id="empty" class="empty" role="status" hidden></p>
+    </div>
+
+    <section id="setup" class="hero view" aria-labelledby="setup-title" hidden>
+      <div class="hero-mark"><img src="icons/mail-128.png" alt=""></div>
+      <h1 id="setup-title">连接你的 Gmail</h1>
+      <p id="setup-text">连接后，即使关闭 Gmail 网页，也能及时收到新邮件提醒。</p>
+      <div class="hero-actions">
+        <button id="primary" type="button" class="btn-primary btn-block" disabled>连接 Gmail</button>
+        <button id="web-feed" type="button" class="btn-ghost btn-block" hidden>使用网页登录提醒</button>
+      </div>
+      <ul id="setup-points" class="hero-points">
+        <li><svg class="i" aria-hidden="true"><use href="ui-icons.svg#bell"/></svg>新邮件到达时推送桌面提醒</li>
+        <li><svg class="i" aria-hidden="true"><use href="ui-icons.svg#panel"/></svg>在侧边栏浏览最近邮件，无需切换标签页</li>
+        <li><svg class="i" aria-hidden="true"><use href="ui-icons.svg#shield"/></svg>授权可随时在设置中断开</li>
+      </ul>
+    </section>
+
+    <section id="inbox" class="view" aria-labelledby="inbox-heading" hidden>
+      <div id="overview" class="overview">
+        <span id="unread-count" class="count">–</span>
+        <h1 id="inbox-heading">未读邮件</h1>
+        <div class="overview-meta">
+          <span id="scope" class="scope"></span>
+          <p id="status" class="status" role="status"><span class="dot"></span><span id="status-text" class="status-text">读取状态中…</span></p>
+        </div>
+      </div>
+      <p id="list-label" class="section-label" hidden>最新未读</p>
+      <div id="empty" class="empty" hidden>
+        <div class="empty-art"><svg class="i" aria-hidden="true"><use href="ui-icons.svg#inbox"/></svg></div>
+        <strong id="empty-title"></strong>
+        <span id="empty-text"></span>
+      </div>
       <ul id="messages" class="messages" hidden></ul>
+      <div id="tip" class="tip" hidden>
+        <strong>关闭网页后也能收到提醒</strong>
+        <span>改用 Gmail 独立连接，无需保持 Gmail 标签页打开，还能在侧边栏浏览最近邮件。</span>
+        <button id="upgrade-api" type="button" class="btn-secondary">连接 Gmail（退出网页后继续提醒）</button>
+      </div>
     </section>
-    <section id="mail-detail" class="mail-detail" aria-labelledby="mail-subject" hidden>
-      <div class="mail-toolbar">
-        <button id="mail-back" type="button">返回列表</button>
-        <div class="mail-controls">
-          <button id="mail-star" type="button" aria-pressed="false" hidden>加星标</button>
-          <button id="mail-read" type="button" hidden>标为已读</button>
-          <a id="mail-open" target="_blank" rel="noopener noreferrer">在 Gmail 打开</a>
+
+    <section id="mail-detail" class="reader view" aria-labelledby="mail-subject" hidden>
+      <div class="reader-bar">
+        <button id="mail-back" type="button" class="back-btn" aria-label="返回列表">
+          <svg class="i" aria-hidden="true"><use href="ui-icons.svg#back"/></svg>未读邮件
+        </button>
+        <div class="reader-tools">
+          <button id="mail-read" type="button" class="icon-btn" aria-label="标为已读" title="标为已读" hidden>
+            <svg class="i" aria-hidden="true"><use href="ui-icons.svg#read"/></svg>
+          </button>
+          <button id="mail-star" type="button" class="icon-btn" aria-label="加星标" title="加星标" aria-pressed="false" hidden>
+            <svg class="i" aria-hidden="true"><use id="mail-star-icon" href="ui-icons.svg#star"/></svg>
+          </button>
+          <a id="mail-open" class="button icon-btn" target="_blank" rel="noopener noreferrer" aria-label="在 Gmail 打开" title="在 Gmail 打开">
+            <svg class="i" aria-hidden="true"><use href="ui-icons.svg#external"/></svg>
+          </a>
         </div>
       </div>
-      <h1 id="mail-subject" dir="auto"></h1>
-      <p id="mail-from" class="mail-from" dir="auto"></p>
-      <p id="mail-body" class="mail-body" dir="auto"></p>
-      <form id="reply-form" hidden>
-        <p id="reply-recipient" class="mail-from"></p>
-        <textarea id="reply-text" rows="3" maxlength="20000" aria-label="回复正文" placeholder="输入回复" required></textarea>
-        <button id="reply-send" class="primary" type="submit">发送回复</button>
-      </form>
+      <div class="reader-scroll">
+        <div class="reader-head">
+          <h1 id="mail-subject" dir="auto"></h1>
+          <div id="mail-sender" class="reader-from">
+            <span id="mail-avatar" class="avatar lg" aria-hidden="true"></span>
+            <div class="reader-from-text">
+              <span id="mail-from-name" class="reader-from-name" dir="auto"></span>
+              <p id="mail-from" class="mail-from" dir="auto"></p>
+            </div>
+          </div>
+        </div>
+        <p id="mail-body" class="mail-body" dir="auto"></p>
+      </div>
       <p id="mail-status" class="mail-status" role="status" hidden></p>
-    </section>
-    <section id="compose" class="compose" aria-labelledby="compose-heading" hidden>
-      <div class="compose-header">
-        <h1 id="compose-heading">写邮件</h1>
-        <button id="compose-back" type="button">返回</button>
-      </div>
-      <form id="compose-form">
-        <fieldset id="compose-fields">
-          <label for="compose-from">发件账号</label>
-          <select id="compose-from" required></select>
-          <label for="compose-to">收件人</label>
-          <input id="compose-to" type="email" multiple required maxlength="4000" placeholder="多个地址用英文逗号分隔">
-          <label for="compose-subject">主题</label>
-          <input id="compose-subject" dir="auto" required maxlength="500">
-          <label for="compose-text">正文</label>
-          <textarea id="compose-text" dir="auto" rows="6" required maxlength="20000"></textarea>
-        </fieldset>
-        <p id="compose-status" class="mail-status" role="status" hidden></p>
-        <button id="compose-send" class="primary" type="submit">发送邮件</button>
+      <form id="reply-form" class="reply" hidden>
+        <p id="reply-recipient" class="reply-meta"></p>
+        <div class="composer">
+          <textarea id="reply-text" rows="2" maxlength="20000" aria-label="回复正文" placeholder="快速回复…" required></textarea>
+          <div class="composer-foot">
+            <button id="reply-send" class="btn-primary" type="submit">
+              <svg class="i i-sm" aria-hidden="true"><use href="ui-icons.svg#send"/></svg>发送回复
+            </button>
+          </div>
+        </div>
       </form>
     </section>
-    <p id="setup" class="setup" hidden></p>
-    <p id="issue" class="note" role="alert" hidden></p>
-  </main>
-  <footer id="popup-footer">
-    <div id="connection" class="connection" hidden>
-      <div class="connection-text">
-        <p id="account" class="account"></p>
-        <select id="accounts" class="accounts" aria-label="Gmail 账号" hidden></select>
-        <p id="status" role="status"><span class="dot"></span><span id="status-text">读取状态中…</span></p>
+
+    <section id="compose" class="view" aria-labelledby="compose-heading" hidden>
+      <div class="view-head">
+        <button id="compose-back" type="button" class="icon-btn" aria-label="返回" title="返回">
+          <svg class="i" aria-hidden="true"><use href="ui-icons.svg#back"/></svg>
+        </button>
+        <h1 id="compose-heading">写邮件</h1>
       </div>
-      <button id="stop" type="button" class="secondary" hidden>停止提醒</button>
-    </div>
-    <div id="controls" class="controls" hidden>
-      <button id="authorize" type="button" class="secondary" hidden>连接 Gmail（退出网页后继续提醒）</button>
-      <button id="upgrade" type="button" class="secondary" hidden>启用回复和邮件操作</button>
-      <button id="web-feed" type="button" class="secondary" hidden>使用网页登录提醒</button>
-      <button id="arrival-scope" type="button" class="secondary" hidden></button>
-      <button id="alternate" type="button" class="secondary" hidden></button>
-      <button id="rebind" type="button" class="secondary" hidden>绑定此页</button>
-    </div>
-  </footer>
+      <form id="compose-form" class="form">
+        <fieldset id="compose-fields">
+          <div class="field-group">
+            <div class="field">
+              <label for="compose-from">发件账号</label>
+              <select id="compose-from" required></select>
+            </div>
+            <div class="field">
+              <label for="compose-to">收件人</label>
+              <input id="compose-to" type="email" multiple required maxlength="4000" placeholder="多个地址用英文逗号分隔">
+            </div>
+            <div class="field">
+              <label for="compose-subject">主题</label>
+              <input id="compose-subject" dir="auto" required maxlength="500">
+            </div>
+            <div class="field stack">
+              <label for="compose-text">正文</label>
+              <textarea id="compose-text" dir="auto" rows="7" required maxlength="20000"></textarea>
+            </div>
+          </div>
+        </fieldset>
+        <div class="form-foot">
+          <p id="compose-status" class="mail-status" role="status" hidden></p>
+          <button id="compose-send" class="btn-primary" type="submit">
+            <svg class="i i-sm" aria-hidden="true"><use href="ui-icons.svg#send"/></svg>发送邮件
+          </button>
+        </div>
+      </form>
+    </section>
+
+    <section id="settings" class="view" aria-labelledby="settings-heading" hidden>
+      <div class="view-head">
+        <button id="settings-back" type="button" class="icon-btn" aria-label="返回收件箱" title="返回收件箱">
+          <svg class="i" aria-hidden="true"><use href="ui-icons.svg#back"/></svg>
+        </button>
+        <h1 id="settings-heading">设置</h1>
+      </div>
+      <div class="settings">
+        <div class="settings-group">
+          <h2>当前账号</h2>
+          <div class="settings-card account-card">
+            <span id="settings-avatar" class="avatar lg" aria-hidden="true"></span>
+            <div class="reader-from-text">
+              <span id="settings-email" class="account-email"></span>
+              <span id="settings-mode" class="setting-desc"></span>
+            </div>
+          </div>
+        </div>
+        <div id="category-group" class="settings-group">
+          <h2>收件箱分类</h2>
+          <div class="settings-card setting-block">
+            <p class="setting-desc">未读数、新邮件提醒和侧边栏只包含选中的分类。</p>
+            <div id="categories" class="chips" role="group" aria-label="收件箱分类"></div>
+          </div>
+        </div>
+        <div id="notify-group" class="settings-group">
+          <h2>提醒</h2>
+          <div class="settings-card">
+            <div id="arrival-row" class="setting">
+              <svg class="i" aria-hidden="true"><use href="ui-icons.svg#bell"/></svg>
+              <span class="setting-title">新信提醒范围</span>
+              <span id="arrival-desc" class="setting-desc"></span>
+              <button id="arrival-scope" type="button" class="btn-secondary" hidden></button>
+            </div>
+            <div id="alternate-row" class="setting">
+              <svg class="i" aria-hidden="true"><use href="ui-icons.svg#link"/></svg>
+              <span class="setting-title">提醒方式</span>
+              <span id="alternate-desc" class="setting-desc"></span>
+              <button id="alternate" type="button" class="btn-secondary" hidden></button>
+            </div>
+          </div>
+        </div>
+        <div class="settings-group">
+          <h2>权限与连接</h2>
+          <div class="settings-card">
+            <div id="upgrade-row" class="setting">
+              <svg class="i" aria-hidden="true"><use href="ui-icons.svg#shield"/></svg>
+              <span class="setting-title">邮件操作</span>
+              <span class="setting-desc">授权后可在扩展内回复、加星标、标为已读和写邮件。</span>
+              <button id="upgrade" type="button" class="btn-secondary" hidden>启用回复和邮件操作</button>
+            </div>
+            <div id="authorize-row" class="setting">
+              <svg class="i" aria-hidden="true"><use href="ui-icons.svg#plus"/></svg>
+              <span class="setting-title">多个账号</span>
+              <span class="setting-desc">添加后可在顶部切换账号，未读数会合并显示在图标上。</span>
+              <button id="authorize" type="button" class="btn-secondary" hidden>添加 Gmail 账号</button>
+            </div>
+            <div id="stop-row" class="setting">
+              <svg class="i" aria-hidden="true"><use href="ui-icons.svg#power"/></svg>
+              <span id="stop-title" class="setting-title">断开账号</span>
+              <span id="stop-desc" class="setting-desc"></span>
+              <button id="stop" type="button" class="btn-danger" hidden>停止提醒</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
   <template id="message-template">
     <li>
       <a class="message" target="_blank" rel="noopener noreferrer" title="打开 Gmail 收件箱">
-        <span class="subject" dir="auto"></span>
-        <span class="message-meta"><span class="sender" dir="auto"></span><time></time></span>
-        <span class="summary" dir="auto"></span>
+        <span class="avatar" aria-hidden="true"></span>
+        <span class="message-main">
+          <span class="message-meta"><span class="sender" dir="auto"></span><time></time></span>
+          <span class="subject" dir="auto"></span>
+          <span class="summary-text" dir="auto"></span>
+        </span>
       </a>
     </li>
   </template>

@@ -8,16 +8,18 @@ import { pageReads, unreadDisplay } from "./unread-display.js";
 
 import { connectMailbox, syncMailbox } from "./sync.js";
 import { serviceOrigin } from "./service-origin.js";
+import { isCategoryList, scopeName } from "./categories.js";
 import { beginConnection, exchangeConnection, finishDisconnect, getAccess, configurePush } from "./api-connection.js";
-import { gmailApi, scanApi } from "./api-inbox.js";
+import { gmailApi, recentMessages, scanApi } from "./api-inbox.js";
 import { mailDetail, newMessage, replyMessage } from "./mail-content.js";
-import { accessKey, accountKey, previewKey, readApiAccounts, migrateApiState } from "./api-accounts.js";
+import { accessKey, accountKey, previewKey, readApiAccounts, recentKey, migrateApiState } from "./api-accounts.js";
 
 const local = chrome.storage.local;
 const session = chrome.storage.session;
 const ALARM = "check-pinned-inbox";
 const gmail = "https://mail.google.com/mail/";
 const popup = chrome.runtime.getURL("popup.html");
+const sidePanel = chrome.runtime.getURL("sidepanel.html");
 const pageWakeups = new Map();
 let tail = Promise.resolve();
 let displayTail = Promise.resolve();
@@ -156,7 +158,7 @@ async function publishAccountBadge(accounts) {
   const previews = Object.values(await session.get(keys)).filter(snapshot => snapshot && /^\d+$/.test(snapshot.count));
   const total = previews.reduce((count, snapshot) => count + Number(snapshot.count), 0);
   await showUnread(previews.length ? { sidebar: String(total) } : null,
-    accounts.length > 1 ? "全部账号主要收件箱" : "主要收件箱");
+    accounts.length > 1 ? "全部账号" : scopeName(accounts[0]?.categories));
 }
 
 async function checkAccount(account, manual) {
@@ -176,7 +178,7 @@ async function checkAccount(account, manual) {
   const api = gmailApi(force => getAccess(account, force));
   try {
     const { [snapshotKey]: cached } = await session.get(snapshotKey);
-    const { next, snapshot, arrivals } = await scanApi(api, account.watch, email, cached, !account.mailbox);
+    const { next, snapshot, arrivals } = await scanApi(api, account.watch, email, cached, !account.mailbox, account.categories);
     if (account.pending) {
       await deliver(account.pending);
       await save({ pending: null });
@@ -195,7 +197,7 @@ async function checkAccount(account, manual) {
     await save(await configurePush(account, account.pushReady, account.pushRetry));
   } catch (error) {
     if (error.status === 401) {
-      await session.remove([snapshotKey, accessKey(email)]);
+      await session.remove([snapshotKey, accessKey(email), recentKey(email)]);
       await save({ needsAuth: true, issue: "授权已失效，请重新连接 Gmail。" });
     } else {
       const updates = { issue: error.message };
@@ -343,7 +345,7 @@ async function stopApi(email) {
   });
   if (connectFlow?.key === account.key) await local.remove("connectFlow");
   await local.remove(accountKey(email));
-  await session.remove([accessKey(email), previewKey(email)]);
+  await session.remove([accessKey(email), previewKey(email), recentKey(email)]);
   await publishAccountBadge(remaining);
   const notifications = await chrome.notifications.getAll();
   for (const id of Object.keys(notifications)) {
@@ -433,7 +435,11 @@ chrome.runtime.onMessageExternal.addListener((message, sender, reply) => {
     const email = await exchangeConnection(message);
     await local.set({ activeApiAccount: email });
     await check(email, true);
-  }, false).then(() => reply({ ok: true }), error => reply({ ok: false, error: error.message }));
+  }, false).then(() => {
+    reply({ ok: true });
+    // The page cannot close a tab it navigated into; close it once the success message has been shown.
+    if (sender.tab?.id != null) setTimeout(() => chrome.tabs.remove(sender.tab.id).catch(() => {}), 1500);
+  }, error => reply({ ok: false, error: error.message }));
   return true;
 });
 async function resetAccountChecks(fields) {
@@ -496,7 +502,7 @@ async function operateOnMail(email, message) {
     return { unread: labels.has("UNREAD"), starred: labels.has("STARRED") };
   } catch (error) {
     if (error.status === 401) {
-      await session.remove([previewKey(email), accessKey(email)]);
+      await session.remove([previewKey(email), accessKey(email), recentKey(email)]);
       await local.set({ [key]: { ...account, needsAuth: true, issue: "授权已失效，请重新连接 Gmail。" } });
       await publishAccountBadge(await readApiAccounts());
     } else if (error.scopeDenied && !readOnly) {
@@ -507,12 +513,47 @@ async function operateOnMail(email, message) {
   }
 }
 
+async function listRecent(email, message) {
+  const key = accountKey(email || "");
+  const { [key]: account } = await local.get(key);
+  if (!email || account?.email !== email || account.needsAuth) throw Error("请先连接或重新授权这个 Gmail 账号。");
+  const api = gmailApi(force => getAccess(account, force));
+  const cacheKey = recentKey(email);
+  try {
+    // Headers and snippets are cached in memory-only session storage, bound to this authorization.
+    return await recentMessages(api, message.scope, message.query ?? "", message.pageToken ?? undefined, {
+      load: async () => {
+        const { [cacheKey]: cached } = await session.get(cacheKey);
+        return cached?.key === account.key ? cached : null;
+      },
+      save: cache => session.set({ [cacheKey]: { ...cache, key: account.key } })
+    }, account.categories);
+  } catch (error) {
+    if (error.status === 401) {
+      await session.remove([previewKey(email), accessKey(email), cacheKey]);
+      await local.set({ [key]: { ...account, needsAuth: true, issue: "授权已失效，请重新连接 Gmail。" } });
+      await publishAccountBadge(await readApiAccounts());
+    }
+    throw error;
+  }
+}
+
+async function setCategories(email, message) {
+  if (!isCategoryList(message.categories)) throw Error("请至少选择一个收件箱分类。");
+  const key = accountKey(email || "");
+  const { [key]: account } = await local.get(key);
+  if (!email || account?.email !== email) throw Error("找不到这个 Gmail 账号。");
+  await local.set({ [key]: { ...account, categories: message.categories } });
+  // Recount unread mail for the new selection right away.
+  if (!account.needsAuth) await check(email, true);
+}
+
 const actions = new Map([
   ["connect", connect], ["enable-feed", enableFeed], ["check", email => check(email, true)],
   ["stop", email => email ? stopApi(email) : stop()], ["authorize", email => beginConnection(email)],
   ["toggle-inbox-arrivals", toggleInboxArrivals], ["authorize-modify", email => beginConnection(email, true)],
   ["message-detail", operateOnMail], ["mark-read", operateOnMail], ["set-star", operateOnMail],
-  ["send-reply", operateOnMail], ["send-mail", operateOnMail]
+  ["send-reply", operateOnMail], ["send-mail", operateOnMail], ["recent-messages", listRecent], ["set-categories", setCategories]
 ]);
 chrome.runtime.onMessage.addListener((message, sender, reply) => {
   if (message?.action === "gmail-changed" && sender.id === chrome.runtime.id &&
@@ -523,7 +564,7 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
     return;
   }
   const action = actions.get(message?.action);
-  if (sender.url !== popup || !action) return;
+  if ((sender.url !== popup && sender.url !== sidePanel) || !action) return;
   run(async () => {
     await migrateApiState();
     if (["connect", "enable-feed"].includes(message.action) && (await readApiAccounts()).length) {

@@ -11,8 +11,11 @@ test("the unpacked extension supports web reminders and the local OAuth callback
   const m = JSON.parse(readFileSync(new URL("../extension/manifest.json", import.meta.url)));
   assert.deepEqual(m.host_permissions, ["https://mail.google.com/*", "https://gmail.googleapis.com/*", "http://localhost/*"]);
   assert.deepEqual(m.externally_connectable.matches, ["http://localhost/*"]);
-  assert.deepEqual([...m.permissions].sort(), ["alarms","notifications","offscreen","scripting","storage"]);
+  assert.deepEqual([...m.permissions].sort(), ["alarms","notifications","offscreen","scripting","sidePanel","storage"]);
   assert.equal(m.oauth2, undefined);
+  assert.equal(m.side_panel.default_path, "sidepanel.html");
+  // A fixed public key keeps the same extension ID wherever the folder is loaded.
+  assert.match(m.key, /^[A-Za-z0-9+/]{300,}={0,2}$/);
 });
 
 test("first scan is quiet, detects multiple new senders once, ignores read-state and sorting changes", () => {
