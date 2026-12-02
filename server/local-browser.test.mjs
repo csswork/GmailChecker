@@ -101,6 +101,13 @@ test("real Chrome popup, local OAuth callback, silent refresh, Pub/Sub fanout, r
       let body;
       if (path === "profile") body = { emailAddress: "fixture@example.test", historyId: String(f.cursor) };
       if (path === "history") body = { history: [{ id: String(f.cursor), messagesAdded: f.cursor === 11 ? [{message:{id:"abc"}}] : [] }] };
+      if (path === "history" && u.searchParams.get("labelId") === "INBOX") {
+        body = { historyId: String(f.cursor), history: [] };
+        if (f.cursor === 13 && u.searchParams.get("startHistoryId") === "12") {
+          body.history.push({ messagesAdded: [{ message: { id: "already-read", labelIds: ["INBOX"] } }] });
+        }
+      }
+      if (path === "messages/already-read") body = { labelIds: ["INBOX"], payload: {headers: [{name:"From",value:"Bob"}]} };
       if (path === "messages") {
         if (u.searchParams.get("q") !== "in:inbox category:primary is:unread") throw Error("incorrect query");
         body = { messages: f.unread ? [{id:"abc"}] : [] };
@@ -154,6 +161,13 @@ test("real Chrome popup, local OAuth callback, silent refresh, Pub/Sub fanout, r
   await worker.evaluate(() => Object.assign(self.fixture, {cursor:12, unread:false}));
   await sendNotice();
   await wait(async () => await popup.locator("#unread-count").textContent() === "0");
+  await popup.getByRole("button", {name:"提醒全部收件箱新信（含已读）"}).click();
+  await worker.evaluate(() => Object.assign(self.fixture, {cursor:13, unread:false}));
+  await sendNotice();
+  await wait(async () => await worker.evaluate(async () =>
+    (await chrome.storage.local.get("mailbox")).mailbox?.recent.includes("already-read")));
+  assert.equal(await popup.locator("#unread-count").textContent(), "0");
+  await popup.getByRole("button", {name:"仅提醒主要收件箱未读新信"}).click();
   await worker.evaluate(() => { self.fixture.offline = true; });
   await sendNotice();
   await wait(async () => Boolean(await worker.evaluate(async () => (await chrome.storage.local.get("apiRetry")).apiRetry)));
@@ -178,4 +192,54 @@ test("real Chrome popup, local OAuth callback, silent refresh, Pub/Sub fanout, r
   await wait(() => revoked);
   await popup.getByRole("button", {name:"连接 Gmail",exact:true}).waitFor();
   assert.equal(revoked, true);
+});
+
+test("unpacked source shows both entry points and the upgrade button for an existing web watch", {timeout: 30000}, async t => {
+  const profile = await mkdtemp(join(tmpdir(), "gmailchecker-source-"));
+  const source = fileURLToPath(new URL("../extension-web", import.meta.url));
+  const context = await chromium.launchPersistentContext(profile, {
+    executablePath: process.env.CHROME_BIN || undefined, channel: "chromium", headless: true,
+    ignoreDefaultArgs: ["--disable-extensions"],
+    args: ["--enable-unsafe-extension-debugging", "--disable-background-networking"]
+  });
+  t.after(async () => { await context.close(); await rm(profile, {recursive:true, force:true}); });
+  const protocol = await context.browser().newBrowserCDPSession();
+  await protocol.send("Extensions.loadUnpacked", { path: source });
+  const worker = context.serviceWorkers()[0] || await context.waitForEvent("serviceworker");
+  const popup = await context.newPage();
+  await popup.goto(new URL("popup.html", worker.url()).href);
+  await popup.getByRole("button", {name:"连接 Gmail", exact:true}).waitFor();
+  await popup.getByRole("button", {name:"打开 Gmail 使用网页登录提醒"}).waitFor();
+  await worker.evaluate(() => {
+    const original = self.fetch;
+    self.fetch = (url, options) => String(url).endsWith("/settings")
+      ? Promise.reject(TypeError("service unavailable")) : original(url, options);
+  });
+  await popup.getByRole("button", {name:"连接 Gmail", exact:true}).click();
+  await popup.getByRole("alert").filter({hasText:"暂时无法连接授权服务"}).waitFor();
+  assert.equal(context.pages().length, 2);
+  await popup.evaluate(() => chrome.storage.local.set({watch:{email:"source@example.test",path:"/mail/u/0/"}}));
+  const popupUrl = popup.url();
+  const manager = await context.newPage();
+  await manager.goto("chrome://extensions/");
+  await manager.evaluate(() => chrome.developerPrivate.updateProfileConfiguration({inDeveloperMode:true}));
+  const id = new URL(popupUrl).hostname;
+  await manager.evaluate(id => new Promise((resolve, reject) => {
+    chrome.developerPrivate.reload(id, {failQuietly: true}, error => {
+      const issue = chrome.runtime.lastError?.message || error?.error;
+      if (issue) reject(Error(issue)); else resolve();
+    });
+  }), id);
+  const reopened = await context.newPage();
+  try {
+    await wait(() => reopened.goto(popupUrl).then(() => true).catch(() => false));
+  } catch (error) {
+    const info = await manager.evaluate(async id => {
+      const list = await chrome.developerPrivate.getExtensionsInfo({});
+      return list.map(({id:loaded,state,disableReasons}) => ({match:loaded === id,state,disableReasons}));
+    }, id);
+    throw Error(error.message + ": " + JSON.stringify(info));
+  }
+  await reopened.getByRole("button", {name:"连接 Gmail（退出网页后继续提醒）"}).waitFor();
+  assert.equal(await reopened.locator("#account").textContent(), "source@example.test");
 });

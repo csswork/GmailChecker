@@ -6,6 +6,7 @@ import { readFeed, scanFeed } from "./feed.js";
 import { playNotificationSound } from "./notification-sound.js";
 import { pageReads, unreadDisplay } from "./unread-display.js";
 
+import { connectMailbox, syncMailbox } from "./sync.js";
 import { serviceOrigin } from "./service-origin.js";
 import { beginConnection, exchangeConnection, finishDisconnect, getAccess, configurePush } from "./api-connection.js";
 import { gmailApi, scanApi } from "./api-inbox.js";
@@ -148,7 +149,7 @@ async function checkApi(state) {
   const previous = watch?.mode === "api" && watch.email === apiBinding.email ? watch : null;
   const { unreadPreview } = await session.get("unreadPreview");
   const api = gmailApi(force => getAccess(apiBinding, force));
-  const { next, snapshot, arrivals } = await scanApi(api, previous, apiBinding.email, unreadPreview);
+  const { next, snapshot, arrivals } = await scanApi(api, previous, apiBinding.email, unreadPreview, !state.mailbox);
   if (pending) await deliver(pending);
   await runDisplay(async () => {
     await session.remove(["tabId", "sourceId", "unreadFeed", "liveReads"]);
@@ -156,13 +157,18 @@ async function checkApi(state) {
     await showUnread({ sidebar: snapshot.count }, "主要收件箱");
   });
   await saveCheck({ next, arrivals });
+  if (state.mailbox) {
+    if (state.mailbox.email !== apiBinding.email) throw Error("收件箱提醒的邮箱与授权不一致。");
+    await syncMailbox(state.mailbox, api.inboxArrivals, mailbox => local.set({ mailbox }),
+      (id, notification) => deliver({ id, ...notification }));
+  }
   if (apiActivating) await local.remove("apiActivating");
   const enabled = await configurePush(apiBinding, pushReady, pushRetry);
   await timer(enabled ? 5 : 1);
 }
 
 async function check(pageEmail, manual = false) {
-  const state = await local.get(["watch", "pending", "apiBinding", "apiActivating", "needsAuth", "pushReady", "pushRetry", "disconnectKey", "apiRetry"]);
+  const state = await local.get(["watch", "pending", "apiBinding", "apiActivating", "needsAuth", "pushReady", "pushRetry", "disconnectKey", "apiRetry", "mailbox"]);
   const { watch, pending } = state;
   if (state.disconnectKey) {
     await finishDisconnect(state.disconnectKey);
@@ -258,6 +264,14 @@ async function connect() {
   });
 }
 
+async function toggleInboxArrivals() {
+  await check(undefined, true);
+  const { watch, mailbox } = await local.get(["watch", "mailbox"]);
+  if (watch?.mode !== "api") throw Error("请先连接 Gmail。");
+  if (mailbox) await local.remove("mailbox");
+  else await local.set({ mailbox: connectMailbox({ emailAddress: watch.email, historyId: watch.cursor }) });
+}
+
 async function stop() {
   const { apiBinding, connectFlow, disconnectKey } = await local.get(["apiBinding", "connectFlow", "disconnectKey"]);
   const key = apiBinding?.key || connectFlow?.key || disconnectKey;
@@ -265,7 +279,7 @@ async function stop() {
     await timer();
     await local.set({ disconnectKey: key, watch: null, pending: null, apiBinding: null, apiActivating: false });
   }
-  await local.remove(["watch", "issue", "pending", "apiBinding", "connectFlow", "apiActivating", "needsAuth", "pushReady", "pushRetry", "apiRetry"]);
+  await local.remove(["watch", "issue", "pending", "mailbox", "apiBinding", "connectFlow", "apiActivating", "needsAuth", "pushReady", "pushRetry", "apiRetry"]);
   await session.remove("apiAccess");
   await runDisplay(async () => {
     await showUnread();
@@ -318,53 +332,51 @@ chrome.tabs.onRemoved.addListener((id, info) => {
   }).catch(() => {});
 });
 chrome.notifications.onClicked.addListener(id => {
-  if (!id.startsWith("inbox-")) return;
   void run(async () => {
     const { watch } = await local.get("watch");
-    if (!watch) return;
+    if (!watch || !(id.startsWith("inbox-") || id.startsWith("gmail:" + watch.email + ":"))) return;
     const url = gmail + "?authuser=" + encodeURIComponent(watch.email) + "#inbox";
     await chrome.tabs.create({ url });
     await chrome.notifications.clear(id);
   }).catch(() => {});
 });
 
-if (serviceOrigin) {
-  void local.setAccessLevel({ accessLevel: "TRUSTED_CONTEXTS" });
-  chrome.runtime.onMessageExternal.addListener((message, sender, reply) => {
-    if (sender.url?.split("?")[0] !== serviceOrigin + "/oauth/callback" || sender.frameId !== 0 ||
-        message?.action !== "oauth-finish" || typeof message.ticket !== "string") return;
-    run(async () => {
-      await exchangeConnection(message);
-      await timer();
-      try { await check(undefined, true); }
-      catch (error) { await local.set({ issue: error.message }); throw error; }
-    }, false).then(() => reply({ ok: true }), error => reply({ ok: false, error: error.message }));
-    return true;
-  });
-  self.addEventListener("online", () => {
-    void run(async () => {
-      await local.remove("apiRetry");
-      await check();
-    }).catch(() => {});
-  });
-  let pushCheck;
-  self.addEventListener("push", event => {
-    // One additional sync handles events that arrive while an older sync is running.
-    if (!pushCheck) pushCheck = run(async () => {
-      pushCheck = undefined;
-      const { watch } = await local.get("watch");
-      if (watch?.mode === "api") await check();
-    });
-    event.waitUntil(pushCheck.catch(() => {}));
-  });
-  self.addEventListener("pushsubscriptionchange", event => event.waitUntil(run(async () => {
-    await local.remove(["pushRetry", "pushReady"]);
+void local.setAccessLevel({ accessLevel: "TRUSTED_CONTEXTS" });
+chrome.runtime.onMessageExternal.addListener((message, sender, reply) => {
+  if (sender.url?.split("?")[0] !== serviceOrigin + "/oauth/callback" || sender.frameId !== 0 ||
+      message?.action !== "oauth-finish" || typeof message.ticket !== "string") return;
+  run(async () => {
+    await exchangeConnection(message);
+    await timer();
+    try { await check(undefined, true); }
+    catch (error) { await local.set({ issue: error.message }); throw error; }
+  }, false).then(() => reply({ ok: true }), error => reply({ ok: false, error: error.message }));
+  return true;
+});
+self.addEventListener("online", () => {
+  void run(async () => {
+    await local.remove("apiRetry");
     await check();
-  })));
-}
+  }).catch(() => {});
+});
+let pushCheck;
+self.addEventListener("push", event => {
+  // One additional sync handles events that arrive while an older sync is running.
+  if (!pushCheck) pushCheck = run(async () => {
+    pushCheck = undefined;
+    const { watch } = await local.get("watch");
+    if (watch?.mode === "api") await check();
+  });
+  event.waitUntil(pushCheck.catch(() => {}));
+});
+self.addEventListener("pushsubscriptionchange", event => event.waitUntil(run(async () => {
+  await local.remove(["pushRetry", "pushReady"]);
+  await check();
+})));
 
 const actions = new Map([["connect", connect], ["enable-feed", enableFeed], ["check", () => check(undefined, true)], ["stop", stop]]);
-if (serviceOrigin) actions.set("authorize", beginConnection);
+actions.set("authorize", beginConnection);
+actions.set("toggle-inbox-arrivals", toggleInboxArrivals);
 chrome.runtime.onMessage.addListener((message, sender, reply) => {
   if (message?.action === "gmail-changed" && sender.id === chrome.runtime.id &&
       sender.frameId === 0 && sender.tab && sender.url?.startsWith(gmail) &&
@@ -381,6 +393,6 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
       if (apiBinding) throw Error("请先断开独立授权连接。");
     }
     return action();
-  }, message.action !== "enable-feed").then(() => reply({ ok: true }), error => reply({ ok: false, error: error.message }));
+  }, !["enable-feed", "authorize"].includes(message.action)).then(() => reply({ ok: true }), error => reply({ ok: false, error: error.message }));
   return true;
 });

@@ -13,6 +13,7 @@ test("a read message clears the badge while an older Gmail request is still pend
 
   function storage(values = {}) {
     return {
+      async setAccessLevel() {},
       async get(keys) {
         return Object.fromEntries([keys].flat().map(key => [key, values[key]]));
       },
@@ -25,13 +26,15 @@ test("a read message clears the badge while an older Gmail request is still pend
   const session = storage();
   let badge;
   let receive;
+  globalThis.self = new EventTarget();
+  t.after(() => { delete globalThis.self; });
   globalThis.chrome = {
     storage: { local, session },
     runtime: {
       id: "fixture", getURL: name => "chrome-extension://fixture/" + name,
       getManifest: () => ({ icons: {}, action: { default_icon: {} } }),
       onMessage: { addListener: listener => { receive = listener; } },
-      onInstalled: event, onStartup: event, getContexts: async () => [],
+      onMessageExternal: event, onInstalled: event, onStartup: event, getContexts: async () => [],
       sendMessage: async () => ({ snapshot: feed })
     },
     offscreen: { createDocument: async () => {}, closeDocument: async () => {} },

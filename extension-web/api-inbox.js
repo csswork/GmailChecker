@@ -21,8 +21,20 @@ export function gmailApi(getAccess) {
     }
     return response.json();
   }
+  const profile = () => request("profile", { fields: "emailAddress,historyId" });
   return {
-    profile: () => request("profile", { fields: "emailAddress,historyId" }),
+    profile,
+    inboxArrivals: {
+      profile,
+      history: (_email, cursor, pageToken) => request("history", {
+        startHistoryId: cursor, historyTypes: "messageAdded", labelId: "INBOX", maxResults: "50",
+        fields: "history(messagesAdded/message(id,labelIds)),nextPageToken,historyId",
+        ...(pageToken && { pageToken })
+      }),
+      message: (_email, id) => request("messages/" + encodeURIComponent(id), {
+        format: "metadata", metadataHeaders: "From", fields: "labelIds,payload/headers"
+      })
+    },
     history: (cursor, pageToken) => request("history", { startHistoryId: cursor, maxResults: "500",
       fields: "history(id,messagesAdded/message/id),nextPageToken,historyId", ...(pageToken && { pageToken }) }),
     list: pageToken => request("messages", { q: "in:inbox category:primary is:unread", maxResults: "500",
@@ -47,7 +59,7 @@ async function readEntry(api, id) {
   }
 }
 
-export async function scanApi(api, previous, expectedEmail, cached) {
+export async function scanApi(api, previous, expectedEmail, cached, notifyPrimary = true) {
   const profile = await api.profile();
   const email = profile.emailAddress?.toLowerCase();
   if (!email || !profile.historyId || email !== expectedEmail.toLowerCase()) throw Error("授权邮箱与绑定邮箱不一致。");
@@ -56,7 +68,7 @@ export async function scanApi(api, previous, expectedEmail, cached) {
 
   const added = new Set();
   let page;
-  if (previous?.cursor && previous.cursor !== next.cursor) {
+  if (notifyPrimary && previous?.cursor && previous.cursor !== next.cursor) {
     try {
       // Bound this batch to the profile observed before the unread snapshot. Later events stay for the next check.
       do {

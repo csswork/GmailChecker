@@ -15,13 +15,12 @@ await cp(new URL("extension-web/", root), target, { recursive: true });
 await copyFile(new URL("LICENSE", root), new URL("LICENSE", target));
 const manifestFile = new URL("manifest.json", target);
 const manifest = JSON.parse(await readFile(manifestFile, "utf8"));
-manifest.name = "GmailChecker";
-manifest.description = "连接 Gmail，在退出网页版后继续查看主要收件箱未读数和新来信。";
-const gmail = "https://gmail.googleapis.com";
 const match = url.protocol + "//" + url.hostname + "/*";
-manifest.host_permissions.push(gmail + "/*", match);
+manifest.host_permissions = manifest.host_permissions.filter(host => host !== "http://localhost/*");
+manifest.host_permissions.push(match);
 manifest.externally_connectable = { matches: [match] };
-manifest.content_security_policy.extension_pages += " " + gmail + " " + url.origin;
+manifest.content_security_policy.extension_pages =
+  manifest.content_security_policy.extension_pages.replace("http://localhost:8787", url.origin);
 await writeFile(manifestFile, JSON.stringify(manifest, null, 2) + "\n");
 await writeFile(new URL("service-origin.js", target),
   "export const serviceOrigin = " + JSON.stringify(url.origin) + ";\n");

@@ -1,9 +1,9 @@
 {
   "manifest_version": 3,
-  "name": "GmailChecker · 网页版",
-  "version": "0.5.0",
+  "name": "GmailChecker",
+  "version": "0.6.0",
   "minimum_chrome_version": "120",
-  "description": "使用 Chrome 已登录的 Gmail 账号，在后台显示收件箱未读数并提醒新来信。",
+  "description": "查看 Gmail 主要收件箱未读数和新来信；连接 Gmail 后，退出网页也能收到提醒。",
   "permissions": [
     "scripting",
     "alarms",
@@ -12,16 +12,22 @@
     "storage"
   ],
   "host_permissions": [
-    "https://mail.google.com/*"
+    "https://mail.google.com/*",
+    "https://gmail.googleapis.com/*",
+    "http://localhost/*"
   ],
   "content_scripts": [
     {
-      "matches": ["https://mail.google.com/mail/*"],
-      "js": ["gmail-live.js"]
+      "matches": [
+        "https://mail.google.com/mail/*"
+      ],
+      "js": [
+        "gmail-live.js"
+      ]
     }
   ],
   "content_security_policy": {
-    "extension_pages": "script-src 'self'; object-src 'self'; connect-src 'self' https://mail.google.com"
+    "extension_pages": "script-src 'self'; object-src 'self'; connect-src 'self' https://mail.google.com https://gmail.googleapis.com http://localhost:8787"
   },
   "background": {
     "service_worker": "background.js",
@@ -42,5 +48,10 @@
     "32": "icons/mail-32.png",
     "48": "icons/mail-48.png",
     "128": "icons/mail-128.png"
+  },
+  "externally_connectable": {
+    "matches": [
+      "http://localhost/*"
+    ]
   }
 }

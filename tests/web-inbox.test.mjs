@@ -7,9 +7,10 @@ const now = 1800000000000;
 const row = (id, sender = id + "@example.org", count = 1) => ({ id, sender, count, latest: "", time: null });
 const list = (rows, view = 0) => ({ email: "owner@example.org", path: "/mail/u/0/", view, rows });
 
-test("web version needs only the Gmail website and local Chrome capabilities", () => {
+test("the unpacked extension supports web reminders and the local OAuth callback", () => {
   const m = JSON.parse(readFileSync(new URL("../extension-web/manifest.json", import.meta.url)));
-  assert.deepEqual(m.host_permissions, ["https://mail.google.com/*"]);
+  assert.deepEqual(m.host_permissions, ["https://mail.google.com/*", "https://gmail.googleapis.com/*", "http://localhost/*"]);
+  assert.deepEqual(m.externally_connectable.matches, ["http://localhost/*"]);
   assert.deepEqual([...m.permissions].sort(), ["alarms","notifications","offscreen","scripting","storage"]);
   assert.equal(m.oauth2, undefined);
 });

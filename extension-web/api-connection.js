@@ -18,6 +18,13 @@ export async function beginConnection() {
   await local.setAccessLevel({ accessLevel: "TRUSTED_CONTEXTS" });
   const { apiBinding, connectFlow, disconnectKey } = await local.get(["apiBinding", "connectFlow", "disconnectKey"]);
   if (disconnectKey) await finishDisconnect(disconnectKey);
+  try {
+    const response = await fetch(serviceOrigin + "/settings", { credentials: "omit", redirect: "error",
+      cache: "no-store", signal: AbortSignal.timeout(4000) });
+    if (!response.ok || !Object.hasOwn(await response.json(), "pushKey")) throw Error();
+  } catch {
+    throw Error("暂时无法连接授权服务（" + serviceOrigin + "）。可以先使用网页登录提醒。");
+  }
   const verifier = secret();
   const challenge = b64(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier))));
   await local.set({ connectFlow: { verifier, challenge, key: apiBinding?.key || connectFlow?.key || secret(), at: Date.now() } });

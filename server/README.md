@@ -19,7 +19,7 @@ npm run test:browser
 ## 连接一个开发者测试账号
 
 1. 在 Google Cloud 启用 Gmail API，配置 Google Auth Platform、测试邮箱和 `https://www.googleapis.com/auth/gmail.readonly`。创建 **Web application** OAuth 客户端，将重定向 URI 精确设置为 `http://localhost:8787/oauth/callback`。正式部署改为服务自己的 HTTPS 地址。
-2. 在项目根目录执行 `node scripts/build-extension.mjs http://localhost:8787`。在 Chrome 通过「加载已解压的扩展程序」选 `dist/GmailChecker`，复制扩展管理页显示的扩展 ID。同一份已安装扩展更新时，使用相同目录或相同签名，保留扩展 ID 和本机设置。开发者可以直接把打包目录分发给用户。
+2. 在 Chrome 直接加载仓库的 `extension-web/`，复制扩展管理页显示的扩展 ID。这个目录已配置本地服务源。对外分发时执行 `node scripts/build-extension.mjs https://你的服务域名`，将生成的 `dist/GmailChecker/` 作为发行包，并在服务端配置发行版对应的扩展 ID。
 3. 在 `server/.env` 写入下表中的必需变量，限制文件权限。使用 `openssl rand -base64 32` 生成 TOKEN_KEY。开发者提供 OAuth 密钥；用户只和 Google 授权页面交互。
 4. 在 `server` 目录执行 `node --env-file=.env index.js`。从任意网页打开扩展，点「连接 Gmail」。已有网页登录模式可以从弹窗升级。需要切换邮箱时先断开原邮箱。
 5. 验收：退出 Gmail 网页，保持 Chrome 在线。等待短期访问令牌到期后，向主要分类发一封邮件。检查角标与发件人通知，再从手机读掉它。已读状态应在同步后反映在角标上。撤销授权后应提示「重新连接 Gmail」。

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { connectMailbox, senderName, syncMailbox } from "../extension/sync.js";
+import { connectMailbox, senderName, syncMailbox } from "../extension-web/sync.js";
 
 const email = "owner@example.org";
 const profile = { emailAddress: email, historyId: "90071992547409933" };

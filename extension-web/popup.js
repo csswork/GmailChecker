@@ -1,4 +1,3 @@
-import { serviceOrigin } from "./service-origin.js";
 import { isInboxUrl } from "./tabs.js";
 
 const $ = id => document.getElementById(id);
@@ -75,8 +74,8 @@ function renderMessages(watch, preview, issue, inboxUrl) {
 
 async function render() {
   const current = ++revision;
-  const [{ watch, issue, needsAuth, apiActivating, pushReady }, { hasUnread, tabId, sourceId, unreadPreview }, [tab]] = await Promise.all([
-    chrome.storage.local.get(["watch", "issue", "needsAuth", "apiActivating", "pushReady"]),
+  const [{ watch, issue, needsAuth, apiActivating, pushReady, mailbox }, { hasUnread, tabId, sourceId, unreadPreview }, [tab]] = await Promise.all([
+    chrome.storage.local.get(["watch", "issue", "needsAuth", "apiActivating", "pushReady", "mailbox"]),
     chrome.storage.session.get(["hasUnread", "tabId", "sourceId", "unreadPreview"]),
     chrome.tabs.query({ active: true, lastFocusedWindow: true })
   ]);
@@ -86,9 +85,7 @@ async function render() {
   const feed = watch?.mode === "feed";
   openUrl = "https://mail.google.com/mail/" + (watch ? "?authuser=" + encodeURIComponent(watch.email) : "") + "#inbox";
   const api = watch?.mode === "api";
-  action = onInbox ? "enable-feed" : "open";
-  if (watch || apiActivating) action = "check";
-  if (serviceOrigin && (needsAuth || (!watch && !apiActivating))) action = "authorize";
+  action = needsAuth || (!watch && !apiActivating) ? "authorize" : "check";
   const pageStatus = sourceId != null && sourceId !== tabId ? "同账号收件箱" : "固定标签页提醒";
   const monitoring = api ? (pushReady ? "已连接 · 推送提醒" : "已连接 · 定时检查") : feed ? "后台提醒已开启" : pageStatus;
   const checked = watch?.lastCheck ? " · 更新于 " + formatTime(watch.lastCheck) : "";
@@ -98,9 +95,7 @@ async function render() {
   $("account").textContent = watch?.email || "";
   $("account").title = watch?.email || "";
   $("setup").hidden = Boolean(watch);
-  $("setup").textContent = serviceOrigin ? "连接 Gmail 后，退出网页版也能查看未读邮件。" : onInbox
-    ? "开启后台提醒后，可在这里查看主要收件箱的未读邮件。"
-    : "打开已登录的 Gmail 收件箱，再回来开启提醒。";
+  $("setup").textContent = "连接 Gmail 后，退出网页版也能查看未读邮件。";
   renderMessages(watch, unreadPreview, issue, openUrl);
   $("primary").textContent = busy ? "处理中…" : { authorize: needsAuth ? "重新连接 Gmail" : "连接 Gmail", check: "立即检查", "enable-feed": "开启后台提醒", open: "打开 Gmail" }[action];
   const offerFeed = watch && !feed && !api;
@@ -113,8 +108,13 @@ async function render() {
   $("rebind").hidden = api || apiActivating || !(watch && issue);
   $("rebind").textContent = onInbox ? "绑定此页" : "打开收件箱";
   $("rebind").dataset.action = onInbox ? (feed ? "enable-feed" : "connect") : "open";
-  $("authorize").hidden = !serviceOrigin || !watch || api || action === "authorize";
-  $("controls").hidden = $("authorize").hidden && $("alternate").hidden && $("rebind").hidden;
+  $("authorize").hidden = !watch || api || apiActivating || action === "authorize";
+  $("web-feed").hidden = Boolean(watch || apiActivating);
+  $("web-feed").dataset.action = onInbox ? "enable-feed" : "open";
+  $("web-feed").textContent = onInbox ? "开启网页登录提醒" : "打开 Gmail 使用网页登录提醒";
+  $("arrival-scope").hidden = !api;
+  $("arrival-scope").textContent = mailbox ? "仅提醒主要收件箱未读新信" : "提醒全部收件箱新信（含已读）";
+  $("controls").hidden = $("authorize").hidden && $("alternate").hidden && $("rebind").hidden && $("web-feed").hidden && $("arrival-scope").hidden;
   showIssue(issue);
   for (const button of document.querySelectorAll("button")) button.disabled = busy;
 }
@@ -134,13 +134,15 @@ async function act(command) {
   await render();
   if (error) showIssue(error);
 }
+$("web-feed").onclick = () => act($("web-feed").dataset.action);
+$("arrival-scope").onclick = () => act("toggle-inbox-arrivals");
 $("authorize").onclick = () => act("authorize");
 $("primary").onclick = () => act(action);
 $("alternate").onclick = () => act($("alternate").dataset.action);
 $("rebind").onclick = () => act($("rebind").dataset.action);
 $("stop").onclick = () => act("stop");
 chrome.storage.onChanged.addListener((changes, area) => {
-  if (area === "local" && (changes.watch || changes.issue || changes.needsAuth || changes.pushReady || changes.apiActivating) ||
+  if (area === "local" && (changes.watch || changes.issue || changes.mailbox || changes.needsAuth || changes.pushReady || changes.apiActivating) ||
       area === "session" && (changes.hasUnread || changes.tabId || changes.sourceId || changes.unreadPreview)) void render();
 });
 void render();
