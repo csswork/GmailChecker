@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { playNotificationSound } from "../extension-web/notification-sound.js";
+import { playNotificationSound } from "../extension/notification-sound.js";
 
 test("the notification document remains open until playback replies, including on failure", async t => {
   const calls = [];
@@ -32,7 +32,7 @@ test("the notification document remains open until playback replies, including o
 });
 
 test("the bundled chime is a short, audible PCM file", () => {
-  const wav = readFileSync(new URL("../extension-web/notification.wav", import.meta.url));
+  const wav = readFileSync(new URL("../extension/notification.wav", import.meta.url));
   assert.equal(wav.toString("ascii", 8, 12), "WAVE");
   assert.equal(wav.readUInt16LE(20), 1);
   const seconds = wav.readUInt32LE(40) / wav.readUInt32LE(28);

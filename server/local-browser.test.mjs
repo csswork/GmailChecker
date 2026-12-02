@@ -338,7 +338,7 @@ test("real Chrome popup, multi-account OAuth, silent refresh, Pub/Sub fanout, re
 
 test("unpacked source shows both entry points and the upgrade button for an existing web watch", {timeout: 30000}, async t => {
   const profile = await mkdtemp(join(tmpdir(), "gmailchecker-source-"));
-  const source = fileURLToPath(new URL("../extension-web", import.meta.url));
+  const source = fileURLToPath(new URL("../extension", import.meta.url));
   const context = await chromium.launchPersistentContext(profile, {
     executablePath: process.env.CHROME_BIN || undefined, channel: "chromium", headless: true,
     ignoreDefaultArgs: ["--disable-extensions"],

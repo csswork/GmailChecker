@@ -11,7 +11,7 @@ if (url.href !== url.origin + "/" || (url.protocol !== "https:" &&
 const root = new URL("../", import.meta.url);
 const target = process.argv[3] ? pathToFileURL(resolve(process.argv[3]) + "/") : new URL("dist/GmailChecker/", root);
 await mkdir(target, { recursive: true });
-await cp(new URL("extension-web/", root), target, { recursive: true });
+await cp(new URL("extension/", root), target, { recursive: true });
 await copyFile(new URL("LICENSE", root), new URL("LICENSE", target));
 const manifestFile = new URL("manifest.json", target);
 const manifest = JSON.parse(await readFile(manifestFile, "utf8"));

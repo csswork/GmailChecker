@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { scanList } from "../extension-web/changes.js";
+import { scanList } from "../extension/changes.js";
 import { readFileSync } from "node:fs";
 
 const now = 1800000000000;
@@ -8,7 +8,7 @@ const row = (id, sender = id + "@example.org", count = 1) => ({ id, sender, coun
 const list = (rows, view = 0) => ({ email: "owner@example.org", path: "/mail/u/0/", view, rows });
 
 test("the unpacked extension supports web reminders and the local OAuth callback", () => {
-  const m = JSON.parse(readFileSync(new URL("../extension-web/manifest.json", import.meta.url)));
+  const m = JSON.parse(readFileSync(new URL("../extension/manifest.json", import.meta.url)));
   assert.deepEqual(m.host_permissions, ["https://mail.google.com/*", "https://gmail.googleapis.com/*", "http://localhost/*"]);
   assert.deepEqual(m.externally_connectable.matches, ["http://localhost/*"]);
   assert.deepEqual([...m.permissions].sort(), ["alarms","notifications","offscreen","scripting","storage"]);

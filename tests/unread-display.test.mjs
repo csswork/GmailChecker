@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { pageReads, unreadDisplay } from "../extension-web/unread-display.js";
+import { pageReads, unreadDisplay } from "../extension/unread-display.js";
 
 const id = "18f48ac275567e98";
 const otherId = "18f48ac275567e99";

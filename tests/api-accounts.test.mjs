@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { accessKey, accountKey, previewKey, readApiAccounts, migrateApiState } from "../extension-web/api-accounts.js";
+import { accessKey, accountKey, previewKey, readApiAccounts, migrateApiState } from "../extension/api-accounts.js";
 
 function storage(values) {
   return {

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { gmailEntryUrl, readFeed, scanFeed } from "../extension-web/feed.js";
+import { gmailEntryUrl, readFeed, scanFeed } from "../extension/feed.js";
 
 const account = { email: "owner@example.org", path: "/mail/u/2/" };
 const row = (id, time) => ({ id, time, sender: id + "@example.org" });

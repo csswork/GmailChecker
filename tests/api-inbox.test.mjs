@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { scanApi, gmailApi } from "../extension-web/api-inbox.js";
+import { scanApi, gmailApi } from "../extension/api-inbox.js";
 
 const email = "owner@example.test";
 function fixture() {

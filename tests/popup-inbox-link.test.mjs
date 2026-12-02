@@ -45,7 +45,7 @@ test("popup mail rows open the bound account's inbox list", async t => {
     }
   };
   t.after(() => { delete globalThis.document; delete globalThis.chrome; });
-  await import("../extension-web/popup.js");
+  await import("../extension/popup.js");
   await new Promise(resolve => setImmediate(resolve));
   const links = items.map(item => item.querySelector("a"));
   assert.deepEqual(links.map(link => link.dataset.messageId), ["one", "two"]);

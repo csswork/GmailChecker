@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { isInboxUrl, readWatchedInbox } from "../extension-web/tabs.js";
-import { scanList } from "../extension-web/changes.js";
+import { isInboxUrl, readWatchedInbox } from "../extension/tabs.js";
+import { scanList } from "../extension/changes.js";
 
 const email = "owner@example.org";
 const folder = "https://mail.google.com/mail/u/0/";

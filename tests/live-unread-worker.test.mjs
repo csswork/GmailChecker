@@ -56,7 +56,7 @@ test("a read message clears the badge while an older Gmail request is still pend
     if (++requests === 2) await new Promise(resolve => { stalled = resolve; started(); });
     return { ok: true, url: url.href, text: async () => "fixture" };
   });
-  await import("../extension-web/background.js");
+  await import("../extension/background.js");
   const check = () => new Promise(resolve => receive({ action: "check" }, { url: popup }, resolve));
   assert.deepEqual(await check(), { ok: true });
   assert.equal(badge, "1");

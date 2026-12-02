@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mailDetail, newMessage, replyMessage } from "../extension-web/mail-content.js";
+import { mailDetail, newMessage, replyMessage } from "../extension/mail-content.js";
 
 const encode = (text, encoding = "utf8") => Buffer.from(text, encoding).toString("base64url");
 const headers = [

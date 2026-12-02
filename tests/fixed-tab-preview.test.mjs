@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { runInNewContext } from "node:vm";
-import { readInbox } from "../extension-web/inbox.js";
+import { readInbox } from "../extension/inbox.js";
 
 const email = "owner@example.org";
 const node = (props = {}) => ({ getClientRects: () => [{}], ...props });

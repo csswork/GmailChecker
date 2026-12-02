@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { showUnread, unreadLabel } from "../extension-web/badge.js";
+import { showUnread, unreadLabel } from "../extension/badge.js";
 
 test("uses the inbox's displayed total, falling back to its label or title", () => {
   assert.equal(unreadLabel({sidebar: "2,345", description: "Inbox 40 unread", heading: "Inbox (7)"}), "2345");
@@ -25,7 +25,7 @@ test("an unavailable count yields an empty badge", () => {
 });
 
 test("uses Chrome’s native badge with the brighter red background", async t => {
-  const root = new URL("../extension-web/", import.meta.url);
+  const root = new URL("../extension/", import.meta.url);
   const manifest = JSON.parse(readFileSync(new URL("manifest.json", root)));
   for (const [size, grayPath] of Object.entries(manifest.action.default_icon)) {
     const colorPath = manifest.icons[size];
