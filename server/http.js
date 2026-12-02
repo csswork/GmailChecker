@@ -42,7 +42,7 @@ export function createHttp(config, broker) {
       const url = new URL(req.url, config.origin);
       if (req.method === "GET") {
         if (url.pathname === "/oauth/start") {
-          const flow = broker.start(url.searchParams.get("challenge"));
+          const flow = broker.start(url.searchParams.get("challenge"), url.searchParams.get("access") === "modify");
           res.writeHead(302, { Location: flow.location, "Set-Cookie": cookie + "=" + flow.cookie + "; Max-Age=600" + flags });
           return res.end();
         }
@@ -62,7 +62,7 @@ export function createHttp(config, broker) {
           res.writeHead(200, { "Content-Type": "text/javascript" });
           return res.end(finishScript);
         }
-        if (url.pathname === "/settings") return reply(200, { pushKey: config.vapidPublic || null });
+        if (url.pathname === "/settings") return reply(200, { pushKey: config.vapidPublic || null, mailActions: true });
       }
       if (req.method === "POST") {
         if (url.pathname === "/pubsub") {

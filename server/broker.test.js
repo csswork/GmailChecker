@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { randomBytes, createHash } from "node:crypto";
 import { createBroker } from "./broker.js";
-import { scope, fail } from "./google.js";
+import { modifyScope, scope, fail } from "./google.js";
 
 const secret = () => randomBytes(32).toString("base64url");
 const digest = value => createHash("sha256").update(value).digest("base64url");
@@ -25,9 +25,9 @@ function fixture(t) {
   const broker = createBroker({ database: ":memory:", key: randomBytes(32), topic: "topic", subscription: "sub" },
     google, async () => events.push("push"));
   t.after(() => broker.close());
-  function grant() {
-    const verifier = secret(), key = secret();
-    const flow = broker.start(digest(verifier));
+  function grant(canModify = false, key = secret()) {
+    const verifier = secret();
+    const flow = broker.start(digest(verifier), canModify);
     const callback = broker.callback(flow.cookie, flow.location, secret());
     const exchange = params => broker.exchange({ verifier, ticket: callback.ticket, ...params }, key);
     return { key, exchange, flow, callback };
@@ -65,4 +65,23 @@ test("Pub/Sub fanout requires verified caller and known subscription, renews one
   await broker.access(b.key);
   await broker.disconnect(b.key);
   assert.equal(events.at(-1), "revoke");
+});
+
+
+test("write access requires a matching consent and stays scoped to the upgraded installation", async t => {
+  const { broker, grant, google } = fixture(t);
+  const legacy = grant(), companion = grant();
+  await legacy.exchange();
+  await companion.exchange();
+  await assert.rejects(grant(true, legacy.key).exchange(), /修改和发送权限/);
+
+  google.exchange = async () => ({ access_token: "test-access", refresh_token: "modify-refresh", scope: modifyScope });
+  google.refresh = async refresh => ({ access_token: refresh, expires_in: 3600 });
+  const upgraded = await grant(true, legacy.key).exchange({ expectedEmail: "person@example.test" });
+  assert.equal(upgraded.canModify, true);
+
+  const readOnly = await broker.access(companion.key);
+  const writable = await broker.access(legacy.key);
+  assert.deepEqual([readOnly.canModify, readOnly.accessToken], [false, "test-refresh"]);
+  assert.deepEqual([writable.canModify, writable.accessToken], [true, "modify-refresh"]);
 });

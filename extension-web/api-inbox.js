@@ -2,11 +2,16 @@ const base = "https://gmail.googleapis.com/gmail/v1/users/me/";
 
 export function gmailApi(getAccess) {
   let access;
-  async function request(path, params = {}) {
+  async function request(path, params = {}, data) {
     const url = new URL(base + path);
     url.search = new URLSearchParams(params);
-    const send = token => fetch(url, { headers: { Authorization: "Bearer " + token },
-      credentials: "omit", redirect: "error", cache: "no-store", signal: AbortSignal.timeout(20000) });
+    const headers = {};
+    const mutation = data === undefined ? {} : { method: "POST", body: JSON.stringify(data) };
+    if (data !== undefined) headers["Content-Type"] = "application/json";
+    const send = token => fetch(url, {
+      ...mutation, headers: { ...headers, Authorization: "Bearer " + token },
+      credentials: "omit", redirect: "error", cache: "no-store", signal: AbortSignal.timeout(20000)
+    });
     access ??= getAccess();
     const used = access;
     let response = await send(await used);
@@ -15,8 +20,14 @@ export function gmailApi(getAccess) {
       response = await send(await access);
     }
     if (!response.ok) {
-      const error = Error("Gmail 查询失败（HTTP " + response.status + "），稍后会自动重试。");
+      const operation = data === undefined ? "查询" : "操作";
+      const error = Error("Gmail " + operation + "失败（HTTP " + response.status + "）。");
       error.status = response.status;
+      if (data !== undefined && response.status === 403) {
+        const result = await response.json().catch(() => null);
+        const reasons = [...(result?.error?.details || []), ...(result?.error?.errors || [])];
+        error.scopeDenied = reasons.some(item => ["ACCESS_TOKEN_SCOPE_INSUFFICIENT", "insufficientPermissions"].includes(item.reason));
+      }
       throw error;
     }
     // A partial messages.list response can be empty when neither requested field is present.
@@ -32,6 +43,13 @@ export function gmailApi(getAccess) {
   const profile = () => request("profile", { fields: "emailAddress,historyId" });
   return {
     profile,
+    detail: id => request("messages/" + encodeURIComponent(id), {
+      format: "full", fields: "id,threadId,labelIds,payload"
+    }),
+    attachment: (messageId, attachmentId) => request(
+      "messages/" + encodeURIComponent(messageId) + "/attachments/" + encodeURIComponent(attachmentId), { fields: "data" }),
+    changeLabels: (id, labels) => request("messages/" + encodeURIComponent(id) + "/modify", { fields: "id,labelIds" }, labels),
+    reply: message => request("messages/send", { fields: "id,threadId" }, message),
     inboxArrivals: {
       profile,
       history: (_email, cursor, pageToken) => request("history", {

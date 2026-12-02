@@ -35,7 +35,10 @@ export async function migrateApiState() {
       if (unreadPreview?.email === email && watch?.mode === "api") await session.set({ [previewKey(email)]: unreadPreview });
       if (apiAccess?.key === binding.key) await session.set({ [accessKey(email)]: apiAccess });
     }
-    if (watch?.mode === "api") cleanup.push("watch", "pending", "issue");
+    if (watch?.mode === "api") {
+      update.legacyNotificationEmail = email;
+      cleanup.push("watch", "pending", "issue");
+    }
   }
   await local.set(update);
   await local.remove(cleanup);

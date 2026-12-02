@@ -20,10 +20,10 @@ npm run test:browser
 
 ## 连接一个开发者测试账号
 
-1. 在 Google Cloud 启用 Gmail API，配置 Google Auth Platform、测试邮箱和 `https://www.googleapis.com/auth/gmail.readonly`。创建 **Web application** OAuth 客户端，将重定向 URI 精确设置为 `http://localhost:8787/oauth/callback`。正式部署改为服务自己的 HTTPS 地址。
+1. 在 Google Cloud 启用 Gmail API，配置 Google Auth Platform、测试邮箱和 `https://www.googleapis.com/auth/gmail.modify`。仍在使用旧版只读授权时保留 `gmail.readonly`。创建 **Web application** OAuth 客户端，将重定向 URI 精确设置为 `http://localhost:8787/oauth/callback`。正式部署改为服务自己的 HTTPS 地址。
 2. 在 Chrome 直接加载仓库的 `extension-web/`，复制扩展管理页显示的扩展 ID。这个目录已配置本地服务源。对外分发时执行 `node scripts/build-extension.mjs https://你的服务域名`，将生成的 `dist/GmailChecker/` 作为发行包，并在服务端配置发行版对应的扩展 ID。
 3. 在 `server/.env` 写入下表中的必需变量，限制文件权限。使用 `openssl rand -base64 32` 生成 TOKEN_KEY。开发者提供 OAuth 密钥；用户只和 Google 授权页面交互。
-4. 在项目根目录执行 `npm run dev`。服务读取 `server/.env`，默认数据库为 `server/gmail.sqlite`。从任意网页打开扩展，点「连接 Gmail」。已有网页登录模式可以从弹窗升级。需要切换邮箱时先断开原邮箱。
+4. 在项目根目录执行 `npm run dev`。服务读取 `server/.env`，默认数据库为 `server/gmail.sqlite`。状态页的 `mailActions` 应为 `true`。从任意网页打开扩展，点「连接 Gmail」。已有只读账号可以点「启用回复和邮件操作」单独升级。已有网页登录模式可以从弹窗升级。要同时连接多个邮箱，在扩展中点「添加 Gmail 账号」。Google Cloud 项目处于测试状态时，每个要连接的邮箱都须加入测试用户。
 5. 验收：退出 Gmail 网页，保持 Chrome 在线。等待短期访问令牌到期后，向主要分类发一封邮件。检查角标与发件人通知，再从手机读掉它。已读状态应在同步后反映在角标上。撤销授权后应提示「重新连接 Gmail」。
 
 | 环境变量 | 配置 |

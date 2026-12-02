@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "GmailChecker",
-  "version": "0.6.1",
+  "version": "0.8.0",
   "minimum_chrome_version": "120",
   "description": "查看 Gmail 主要收件箱未读数和新来信；连接 Gmail 后，退出网页也能收到提醒。",
   "permissions": [

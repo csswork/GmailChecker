@@ -13,7 +13,7 @@ import webpush from "web-push";
 import { chromium } from "playwright-core";
 import { createHttp } from "./http.js";
 import { createBroker } from "./broker.js";
-import { scope, fail } from "./google.js";
+import { modifyScope, scope, fail } from "./google.js";
 
 async function listen(server) {
   await new Promise((resolve, reject) => server.once("error", reject).listen(0, "127.0.0.1", resolve));
@@ -27,16 +27,25 @@ const wait = async predicate => {
   }
 };
 
-test("real Chrome popup, local OAuth callback, silent refresh, Pub/Sub fanout, reauthorization and disconnect", {timeout: 75000}, async t => {
+test("real Chrome popup, multi-account OAuth, silent refresh, Pub/Sub fanout, reauthorization and isolated disconnect", {timeout: 75000}, async t => {
   const root = await realpath(await mkdtemp(join(tmpdir(), "gmailchecker-test-")));
   let context;
   const target = join(root, "extension");
   const config = { origin: "http://localhost", topic: "fixture-topic", subscription: "fixture-sub", vapidPublic: webpush.generateVAPIDKeys().publicKey, database: join(root, "test.sqlite"), key: randomBytes(32),
     extensionId: createHash("sha256").update(target).digest("hex").slice(0, 32).replace(/[0-9a-f]/g, c => String.fromCharCode(97 + parseInt(c, 16))) };
-  let authCode, savedChallenge, deliverPush, refreshCount = 0, revoked = false, watchCalls = 0;
+  const first = "fixture@example.test", second = "other@example.test";
+  const tokens = new Map();
+  const revokedAccounts = new Set();
+  let worker, nextEmail = first, authorizationScope, authCode, savedChallenge, deliverPush, refreshCount = 0, watchCalls = 0;
+  const accessFor = email => {
+    const token = "access-" + tokens.size;
+    tokens.set(token, email);
+    return token;
+  };
   const provider = createServer((req,res) => {
     const url = new URL(req.url, providerUrl);
     savedChallenge = url.searchParams.get("code_challenge");
+    authorizationScope = url.searchParams.get("scope");
     authCode = randomBytes(20).toString("hex");
     const dest = new URL("/oauth/callback", config.origin);
     dest.search = new URLSearchParams({ state: url.searchParams.get("state"), code: authCode });
@@ -44,23 +53,30 @@ test("real Chrome popup, local OAuth callback, silent refresh, Pub/Sub fanout, r
   });
   const providerUrl = await listen(provider);
   const google = {
-    authorize: (state, challenge) => providerUrl + "/approve?" + new URLSearchParams({state, code_challenge: challenge}),
+    authorize: (state, challenge, writable) => providerUrl + "/approve?" +
+      new URLSearchParams({state, code_challenge: challenge, scope: writable ? modifyScope : scope}),
     exchange: async (code, verifier) => {
       assert.equal(code, authCode);
       assert.equal(createHash("sha256").update(verifier).digest("base64url"), savedChallenge);
       authCode = null;
-      revoked = false;
-      return { access_token: "initial", refresh_token: "fixture-refresh", scope };
+      revokedAccounts.delete(nextEmail);
+      return { access_token: accessFor(nextEmail), refresh_token: nextEmail, scope: authorizationScope };
     },
-    profile: async () => ({emailAddress: "fixture@example.test"}),
-    refresh: async token => {
-      assert.equal(token, "fixture-refresh");
-      if (revoked) throw fail(401, "Google 授权已失效，请重新连接 Gmail。");
-      return { access_token: "access-" + ++refreshCount, expires_in: 3600 };
+    profile: async token => ({emailAddress: tokens.get(token)}),
+    refresh: async email => {
+      assert.ok([first, second].includes(email));
+      if (revokedAccounts.has(email)) throw fail(401, "Google 授权已失效，请重新连接 Gmail。");
+      refreshCount++;
+      const token = accessFor(email);
+      if (email === second && worker) await worker.evaluate(token => {
+        self.secondTokens ||= new Set();
+        self.secondTokens.add("Bearer " + token);
+      }, token);
+      return { access_token: token, expires_in: 3600 };
     },
     verifyPush: async bearer => { if (bearer !== "fixture-oidc") throw fail(403, "invalid identity"); },
     watch: async () => { watchCalls++; return {expiration: Date.now() + 7 * 86400000}; },
-    revoke: async () => { revoked = true; }
+    revoke: async email => { revokedAccounts.add(email); }
   };
   const broker = createBroker(config, google, subscription => { assert.equal(subscription.endpoint, "https://fcm.googleapis.com/fcm/send/test"); return deliverPush(); });
   const service = createHttp(config, broker);
@@ -77,7 +93,7 @@ test("real Chrome popup, local OAuth callback, silent refresh, Pub/Sub fanout, r
     executablePath: process.env.CHROME_BIN || undefined, channel: "chromium", headless: true,
     args: ["--disable-extensions-except=" + target, "--load-extension=" + target, "--disable-background-networking"]
   });
-  const worker = context.serviceWorkers()[0] || await context.waitForEvent("serviceworker", {timeout:10000});
+  worker = context.serviceWorkers()[0] || await context.waitForEvent("serviceworker", {timeout:10000});
   assert.equal(new URL(worker.url()).hostname, config.extensionId);
   // Google and Chrome push registration are external boundaries. Broker calls use real loopback HTTP.
   await worker.evaluate(() => {
@@ -90,17 +106,20 @@ test("real Chrome popup, local OAuth callback, silent refresh, Pub/Sub fanout, r
     };
     const realFetch = globalThis.fetch;
     self.fixture = { cursor: 10, unread: false, rejectToken: false };
+    self.other = { cursor: 10, unread: true, labels: ["UNREAD"] };
     globalThis.fetch = (url, options) => {
       const u = new URL(url instanceof Request ? url.url : url, self.location.href);
       if (u.hostname !== "gmail.googleapis.com") return realFetch(url, options);
-      const f = self.fixture;
+      const auth = options.headers.Authorization;
+      const account = self.secondTokens?.has(auth) ? "other@example.test" : "fixture@example.test";
+      const f = account === "other@example.test" ? self.other : self.fixture;
       if (f.offline) return Promise.resolve(new Response("{}", {status:503}));
       if (f.rejectToken) { f.rejectToken = false; return Promise.resolve(new Response("{}", {status:401})); }
       if (!options.headers.Authorization.startsWith("Bearer access-")) throw Error("missing Gmail token");
       const path = u.pathname.split("/users/me/")[1];
       let body;
-      if (path === "profile") body = { emailAddress: "fixture@example.test", historyId: String(f.cursor) };
-      if (path === "history") body = { history: [{ id: String(f.cursor), messagesAdded: f.cursor === 11 ? [{message:{id:"abc"}}] : [] }] };
+      if (path === "profile") body = { emailAddress: account, historyId: String(f.cursor) };
+      if (path === "history") body = { history: [{ id: String(f.cursor), messagesAdded: [11,14].includes(f.cursor) ? [{message:{id:"abc"}}] : [] }] };
       if (path === "history" && u.searchParams.get("labelId") === "INBOX") {
         body = { historyId: String(f.cursor), history: [] };
         if (f.cursor === 13 && u.searchParams.get("startHistoryId") === "12") {
@@ -110,11 +129,29 @@ test("real Chrome popup, local OAuth callback, silent refresh, Pub/Sub fanout, r
       if (path === "messages/already-read") body = { labelIds: ["INBOX"], payload: {headers: [{name:"From",value:"Bob"}]} };
       if (path === "messages") {
         if (u.searchParams.get("q") !== "in:inbox category:primary is:unread") throw Error("incorrect query");
-        if (!f.unread) return Promise.resolve(new Response(null, { status: 204 }));
-        body = { messages: [{id:"abc"}] };
+        const ids = account === "other@example.test" ? (f.labels.includes("UNREAD") ? ["abc", "def"] : ["def"]) : f.unread ? ["abc"] : [];
+        if (!ids.length) return Promise.resolve(new Response(null, { status: 204 }));
+        body = { messages: ids.map(id => ({id})) };
       }
-      if (path === "messages/abc") body = { id:"abc", internalDate:String(Date.now()), snippet:"Example",
-        payload:{headers:[{name:"From", value:"Alice"},{name:"Subject",value:"Hello"}]} };
+      if (path === "messages/abc" || path === "messages/def") body = {
+        threadId:"fixture-thread", labelIds:f.labels || ["UNREAD"], internalDate:String(Date.now()), snippet:"Example",
+        payload:{mimeType:"text/html", body:{data:btoa("<p>Full message</p><img src=https://tracking.example.test/pixel><script>Tracking</script>")},
+          headers:[{name:"From", value:"Alice <alice@example.test>"},{name:"Reply-To",value:"reply@example.test"},
+            {name:"Message-ID",value:"<mail-id@example.test>"},{name:"Subject",value:account === "other@example.test" ? "Other mailbox" : "Hello"}]}
+      };
+      if (path === "messages/abc/modify") {
+        if (options.method !== "POST" || account !== "other@example.test") throw Error("wrong mailbox for label edit");
+        const update = JSON.parse(options.body);
+        f.labels = [...new Set([...f.labels, ...(update.addLabelIds || [])])]
+          .filter(label => !(update.removeLabelIds || []).includes(label));
+        f.cursor++;
+        body = { id:"abc", labelIds:f.labels };
+      }
+      if (path === "messages/send") {
+        if (options.method !== "POST" || account !== "other@example.test") throw Error("wrong mailbox for reply");
+        self.sentReply = JSON.parse(options.body);
+        body = { id:"sent", threadId:"fixture-thread" };
+      }
       if (!body) throw Error("unexpected Gmail request");
       return Promise.resolve(Response.json(body));
     };
@@ -139,6 +176,7 @@ test("real Chrome popup, local OAuth callback, silent refresh, Pub/Sub fanout, r
     await connected.close();
   }
   await authorize("连接 Gmail");
+  assert.equal(authorizationScope, modifyScope);
   await wait(async () => await popup.locator("#unread-count").textContent() === "0");
   assert.equal(watchCalls, 1);
   assert.equal(await worker.evaluate(async () => (await chrome.alarms.get("check-pinned-inbox")).periodInMinutes), 5);
@@ -148,9 +186,9 @@ test("real Chrome popup, local OAuth callback, silent refresh, Pub/Sub fanout, r
   deliverPush = () => cdp.send("ServiceWorker.deliverPushMessage", {
     origin: "chrome-extension://" + config.extensionId, registrationId: registration, data: ""
   });
-  const sendNotice = async () => {
+  const sendNotice = async (emailAddress = first) => {
     const envelope = { subscription: "fixture-sub", message: { data: Buffer.from(JSON.stringify({
-      emailAddress: "fixture@example.test", historyId: "12" })).toString("base64") } };
+      emailAddress, historyId: "12" })).toString("base64") } };
     const response = await fetch(config.origin + "/pubsub", { method: "POST",
       headers: { "Content-Type": "application/json", Authorization: "Bearer fixture-oidc" }, body: JSON.stringify(envelope) });
     assert.equal(response.status, 200);
@@ -163,36 +201,84 @@ test("real Chrome popup, local OAuth callback, silent refresh, Pub/Sub fanout, r
   await sendNotice();
   await wait(async () => await popup.locator("#unread-count").textContent() === "0");
   await popup.getByRole("button", {name:"提醒全部收件箱新信（含已读）"}).click();
+  await popup.getByRole("button", {name:"仅提醒主要收件箱未读新信"}).waitFor();
   await worker.evaluate(() => Object.assign(self.fixture, {cursor:13, unread:false}));
   await sendNotice();
   await wait(async () => await worker.evaluate(async () =>
-    (await chrome.storage.local.get("mailbox")).mailbox?.recent.includes("already-read")));
+    (await chrome.storage.local.get("apiAccount:fixture@example.test"))["apiAccount:fixture@example.test"]?.mailbox?.recent.includes("already-read")));
   assert.equal(await popup.locator("#unread-count").textContent(), "0");
   await popup.getByRole("button", {name:"仅提醒主要收件箱未读新信"}).click();
+  await popup.getByRole("button", {name:"提醒全部收件箱新信（含已读）"}).waitFor();
   await worker.evaluate(() => { self.fixture.offline = true; });
   await sendNotice();
-  await wait(async () => Boolean(await worker.evaluate(async () => (await chrome.storage.local.get("apiRetry")).apiRetry)));
+  await wait(async () => Boolean(await worker.evaluate(async () => (await chrome.storage.local.get("apiAccount:fixture@example.test"))["apiAccount:fixture@example.test"]?.retry)));
   assert.equal(await popup.getByRole("button", {name:"重新连接 Gmail",exact:true}).count(), 0);
   await worker.evaluate(() => { self.fixture.offline = false; });
   await popup.getByRole("button", {name:"立即检查",exact:true}).click();
-  await wait(async () => !await worker.evaluate(async () => (await chrome.storage.local.get("apiRetry")).apiRetry));
-  revoked = true;
+  await wait(async () => !await worker.evaluate(async () => (await chrome.storage.local.get("apiAccount:fixture@example.test"))["apiAccount:fixture@example.test"]?.retry));
+  revokedAccounts.add(first);
   await worker.evaluate(() => { self.fixture.rejectToken = true; });
   await sendNotice();
   await popup.getByRole("button", {name:"重新连接 Gmail",exact:true}).waitFor();
   await authorize("重新连接 Gmail");
-  assert.equal(revoked, false);
+  assert.equal(revokedAccounts.has(first), false);
   // A registration failure keeps the mailbox connected and switches back to one-minute alarms.
   await worker.evaluate(async () => {
     self.registration.pushManager.subscribe = async () => { throw Error("push unavailable"); };
-    await chrome.storage.local.remove("pushRetry");
+    const key = "apiAccount:fixture@example.test";
+    const { [key]: record } = await chrome.storage.local.get(key);
+    await chrome.storage.local.set({ [key]: { ...record, pushRetry: null } });
   });
   await popup.getByRole("button", {name:"立即检查",exact:true}).click();
   await wait(async () => await worker.evaluate(async () => (await chrome.alarms.get("check-pinned-inbox")).periodInMinutes) === 1);
+  nextEmail = second;
+  await authorize("添加 Gmail 账号");
+  const picker = popup.getByRole("combobox", { name: "Gmail 账号" });
+  await wait(async () => await picker.inputValue() === second && await popup.locator("#unread-count").textContent() === "2");
+  const inbox = new URL((await popup.locator(".message").first().getAttribute("href")));
+  assert.equal(inbox.searchParams.get("authuser"), second);
+  assert.equal(await popup.locator(".subject").first().textContent(), "Other mailbox");
+  await authorize("添加 Gmail 账号");
+  assert.equal(await picker.locator("option").count(), 2);
+  assert.equal(revokedAccounts.has(second), false);
+  await worker.evaluate(() => Object.assign(self.fixture, {cursor:14, unread:true}));
+  await sendNotice();
+  await wait(async () => await worker.evaluate(async () => await chrome.action.getBadgeText({}) === "3"));
+  assert.equal(await picker.inputValue(), second);
+  assert.ok(await worker.evaluate(async email =>
+    Object.keys(await chrome.notifications.getAll()).some(id => id.startsWith("gmail:" + email + ":")), first));
+  await picker.selectOption(first);
+  await wait(async () => await popup.locator("#unread-count").textContent() === "1");
+  assert.equal(await popup.locator(".subject").textContent(), "Hello");
+  await picker.selectOption(second);
+  await wait(async () => await popup.locator("#unread-count").textContent() === "2");
+  await popup.locator(".message").first().click();
+  const detail = popup.locator("#mail-detail");
+  await detail.getByText("Full message", {exact:true}).waitFor();
+  assert.equal(await detail.locator("img,script").count(), 0);
+  assert.match(await detail.locator("#reply-recipient").textContent(), /other@example.test → reply@example.test/);
+  await detail.getByRole("button", {name:"加星标",exact:true}).click();
+  await detail.getByRole("button", {name:"取消星标",exact:true}).waitFor();
+  await detail.getByRole("textbox", {name:"回复正文"}).fill("Hello from Chrome");
+  await detail.getByRole("button", {name:"发送回复",exact:true}).click();
+  await detail.getByText("回复已发送。", {exact:true}).waitFor();
+  const sent = await worker.evaluate(() => self.sentReply);
+  assert.equal(sent.threadId, "fixture-thread");
+  const mime = Buffer.from(sent.raw, "base64url").toString();
+  assert.match(mime, /From: other@example.test\r\nTo: reply@example.test/);
+  await detail.getByRole("button", {name:"标为已读",exact:true}).click();
+  await detail.getByText("已标记为已读。", {exact:true}).waitFor();
+  await detail.getByRole("button", {name:"返回列表"}).click();
+  await wait(async () => await popup.locator("#unread-count").textContent() === "1");
+  assert.equal(await worker.evaluate(async () => await chrome.action.getBadgeText({})), "2");
   await popup.getByRole("button", {name:"断开 Gmail"}).click();
-  await wait(() => revoked);
+  await wait(() => revokedAccounts.has(second));
+  await wait(async () => await worker.evaluate(async () => await chrome.action.getBadgeText({}) === "1"));
+  assert.equal(revokedAccounts.has(first), false);
+  await popup.getByRole("button", {name:"断开 Gmail"}).click();
+  await wait(() => revokedAccounts.has(first));
   await popup.getByRole("button", {name:"连接 Gmail",exact:true}).waitFor();
-  assert.equal(revoked, true);
+  assert.deepEqual(revokedAccounts, new Set([first, second]));
 });
 
 test("unpacked source shows both entry points and the upgrade button for an existing web watch", {timeout: 30000}, async t => {

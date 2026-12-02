@@ -1,6 +1,6 @@
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
-import { fail, scope } from "./google.js";
+import { fail, modifyScope, scope } from "./google.js";
 
 const random = () => randomBytes(32).toString("base64url");
 const digest = text => createHash("sha256").update(text).digest("base64url");
@@ -14,8 +14,11 @@ export function createBroker(config, google, sendPush) {
   const db = new DatabaseSync(config.database);
   db.exec(`PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;
     CREATE TABLE IF NOT EXISTS accounts(email TEXT PRIMARY KEY, refresh TEXT, renew INTEGER DEFAULT 0);
-    CREATE TABLE IF NOT EXISTS installs(id TEXT PRIMARY KEY, email TEXT REFERENCES accounts(email), subscription TEXT);
+    CREATE TABLE IF NOT EXISTS installs(id TEXT PRIMARY KEY, email TEXT REFERENCES accounts(email), subscription TEXT, modify_refresh TEXT);
     CREATE INDEX IF NOT EXISTS bound_email ON installs(email);`);
+  if (!db.prepare("PRAGMA table_info(installs)").all().some(column => column.name === "modify_refresh")) {
+    db.exec("ALTER TABLE installs ADD COLUMN modify_refresh TEXT");
+  }
   const sql = (query, ...params) => db.prepare(query).run(...params);
   const one = (query, ...params) => db.prepare(query).get(...params);
   const all = (query, ...params) => db.prepare(query).all(...params);
@@ -49,15 +52,26 @@ export function createBroker(config, google, sendPush) {
     if (!row) throw fail(401, "连接已结束，请重新连接 Gmail。");
     return row;
   }
-  async function refreshAccess(email) {
-    const account = one("SELECT refresh FROM accounts WHERE email=?", email);
-    if (!account?.refresh) throw fail(401, "请重新连接 Gmail。");
+  function savedGrant(install) {
+    if (install.modify_refresh !== null) {
+      return { encrypted: install.modify_refresh, kind: "modify-refresh:" + install.id, canModify: true };
+    }
+    const { refresh } = one("SELECT refresh FROM accounts WHERE email=?", install.email);
+    return { encrypted: refresh, kind: "refresh", canModify: false };
+  }
+  async function refreshAccess(install) {
+    const grant = savedGrant(install);
+    if (!grant.encrypted) throw fail(401, "请重新连接 Gmail。");
+    function saveRefresh(encrypted) {
+      if (grant.canModify) sql("UPDATE installs SET modify_refresh=? WHERE id=?", encrypted ?? "", install.id);
+      else sql("UPDATE accounts SET refresh=? WHERE email=?", encrypted, install.email);
+    }
     try {
-      const tokens = await google.refresh(open("refresh", account.refresh));
-      if (tokens.refresh_token) sql("UPDATE accounts SET refresh=? WHERE email=?", seal("refresh", tokens.refresh_token), email);
+      const tokens = await google.refresh(open(grant.kind, grant.encrypted));
+      if (tokens.refresh_token) saveRefresh(seal(grant.kind, tokens.refresh_token));
       return tokens;
     } catch (error) {
-      if (error.status === 401) sql("UPDATE accounts SET refresh=NULL WHERE email=?", email);
+      if (error.status === 401) saveRefresh(null);
       throw error;
     }
   }
@@ -65,21 +79,22 @@ export function createBroker(config, google, sendPush) {
     db.exec("BEGIN");
     try { operation(); db.exec("COMMIT"); } catch (error) { db.exec("ROLLBACK"); throw error; }
   }
-  async function ensureWatch(email) {
+  async function ensureWatch(install) {
+    const { email } = install;
     const account = one("SELECT renew FROM accounts WHERE email=?", email);
     if (!account || account.renew > Date.now()) return;
-    const token = await refreshAccess(email);
+    const token = await refreshAccess(install);
     const { expiration } = await google.watch(token.access_token);
     const renew = Math.min(Date.now() + 86400000, Number(expiration) - 3600000);
     if (!Number.isFinite(renew) || renew <= Date.now()) throw fail(503, "Gmail 监听尚未就绪。");
     sql("UPDATE accounts SET renew=? WHERE email=?", renew, email);
   }
   return {
-    start(challenge) {
+    start(challenge, canModify = false) {
       secret(challenge);
       const state = random(), verifier = random();
-      const cookie = seal("flow", { state, verifier, challenge, expires: Date.now() + 600000 });
-      return { cookie, location: google.authorize(state, digest(verifier)) };
+      const cookie = seal("flow", { state, verifier, challenge, canModify, expires: Date.now() + 600000 });
+      return { cookie, location: google.authorize(state, digest(verifier), canModify) };
     },
     callback(cookie, state, code) {
       const flow = open("flow", cookie);
@@ -91,30 +106,42 @@ export function createBroker(config, google, sendPush) {
       const flow = open("ticket", ticket);
       if (flow.challenge !== digest(secret(verifier))) throw fail(400, "本次授权来自另一个安装。");
       const tokens = await google.exchange(flow.code, flow.verifier);
-      if (!tokens.scope?.split(" ").includes(scope)) throw fail(403, "请授予所需的 Gmail 只读权限。");
+      const granted = tokens.scope?.split(" ") || [];
+      const canModify = flow.canModify === true;
+      if (canModify ? !granted.includes(modifyScope) : !granted.includes(scope) || granted.includes(modifyScope)) {
+        throw fail(403, canModify ? "请授予 Gmail 修改和发送权限。" : "请授予所需的 Gmail 只读权限。");
+      }
       const { emailAddress } = await google.profile(tokens.access_token);
       const email = emailAddress.toLowerCase();
       return serialize(email, () => {
-        const previous = one("SELECT email FROM installs WHERE id=?", id);
+        const previous = one("SELECT * FROM installs WHERE id=?", id);
         if ((previous && previous.email !== email) || (expectedEmail && expectedEmail.toLowerCase() !== email)) {
           throw fail(409, "请选择已绑定的邮箱。");
         }
-        const refresh = tokens.refresh_token ? seal("refresh", tokens.refresh_token) :
-          one("SELECT refresh FROM accounts WHERE email=?", email)?.refresh;
+        const kind = canModify ? "modify-refresh:" + id : "refresh";
+        const existing = canModify ? previous?.modify_refresh : one("SELECT refresh FROM accounts WHERE email=?", email)?.refresh;
+        const refresh = tokens.refresh_token ? seal(kind, tokens.refresh_token) : existing;
         if (!refresh) throw fail(401, "Google 没有授予离线访问，请重新连接。");
         transaction(() => {
-          sql("INSERT INTO accounts(email,refresh) VALUES(?,?) ON CONFLICT(email) DO UPDATE SET refresh=excluded.refresh, renew=CASE WHEN accounts.refresh IS NULL THEN 0 ELSE accounts.renew END", email, refresh);
-          sql("INSERT OR IGNORE INTO installs(id,email) VALUES(?,?)", id, email);
+          sql("INSERT OR IGNORE INTO accounts(email) VALUES(?)", email);
+          if (!canModify) {
+            sql("UPDATE accounts SET refresh=?, renew=CASE WHEN refresh IS NULL THEN 0 ELSE renew END WHERE email=?", refresh, email);
+          } else if (previous?.modify_refresh === "") {
+            sql("UPDATE accounts SET renew=0 WHERE email=?", email);
+          }
+          sql("INSERT INTO installs(id,email,modify_refresh) VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET modify_refresh=excluded.modify_refresh",
+            id, email, canModify ? refresh : null);
         });
-        return { email };
+        return { email, canModify };
       });
     },
     async access(bearer) {
       const { email } = installation(bearer);
       return serialize(email, async () => {
-        installation(bearer);
-        const token = await refreshAccess(email);
-        return { accessToken: token.access_token, expiresIn: token.expires_in, email };
+        const install = installation(bearer);
+        const token = await refreshAccess(install);
+        return { accessToken: token.access_token, expiresIn: token.expires_in, email,
+          canModify: install.modify_refresh !== null };
       });
     },
     async disconnect(bearer) {
@@ -123,11 +150,16 @@ export function createBroker(config, google, sendPush) {
       if (!row) return;
       await serialize(row.email, async () => {
         const { email } = row;
-        if (!one("SELECT 1 FROM installs WHERE id=?", id)) return;
+        const install = one("SELECT * FROM installs WHERE id=?", id);
+        if (!install) return;
         const { n } = one("SELECT COUNT(*) AS n FROM installs WHERE email=?", email);
         if (n === 1) {
-          const account = one("SELECT refresh FROM accounts WHERE email=?", email);
-          if (account?.refresh) await google.revoke(open("refresh", account.refresh));
+          const grant = savedGrant(install);
+          if (grant.encrypted) await google.revoke(open(grant.kind, grant.encrypted));
+          else if (grant.canModify) {
+            const { refresh } = one("SELECT refresh FROM accounts WHERE email=?", email);
+            if (refresh) await google.revoke(open("refresh", refresh));
+          }
         }
         transaction(() => {
           sql("DELETE FROM installs WHERE id=?", id);
@@ -144,8 +176,7 @@ export function createBroker(config, google, sendPush) {
         throw fail(400, "Chrome 推送订阅无效。");
       }
       return serialize(email, async () => {
-        installation(bearer);
-        await ensureWatch(email);
+        await ensureWatch(installation(bearer));
         sql("UPDATE installs SET subscription=? WHERE id=?", JSON.stringify({ endpoint: subscription.endpoint, keys: {
           p256dh: subscription.keys.p256dh, auth: subscription.keys.auth } }), id);
         return { enabled: true };
@@ -153,9 +184,15 @@ export function createBroker(config, google, sendPush) {
     },
     async renew() {
       if (!config.topic) return;
-      const rows = all("SELECT DISTINCT accounts.email FROM accounts JOIN installs USING(email) WHERE refresh IS NOT NULL AND subscription IS NOT NULL AND renew<=?", Date.now());
-      for (const { email } of rows) {
-        try { await serialize(email, () => ensureWatch(email)); }
+      const rows = all(`SELECT installs.id, installs.email FROM accounts JOIN installs USING(email)
+        WHERE coalesce(modify_refresh, refresh) != '' AND subscription IS NOT NULL AND renew <= ?`, Date.now());
+      for (const { id, email } of rows) {
+        try {
+          await serialize(email, async () => {
+            const install = one("SELECT * FROM installs WHERE id=?", id);
+            if (install) await ensureWatch(install);
+          });
+        }
         catch { console.warn("Gmail watch renewal deferred"); }
       }
     },

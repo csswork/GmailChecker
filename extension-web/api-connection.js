@@ -3,6 +3,7 @@ import { accessKey, accountKey, readApiAccounts } from "./api-accounts.js";
 
 const b64 = bytes => btoa(String.fromCharCode(...bytes)).replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "");
 const secret = () => b64(crypto.getRandomValues(new Uint8Array(32)));
+let pendingSubscription;
 
 async function call(path, key, body = {}) {
   if (!serviceOrigin) throw Error("此安装包未配置独立授权服务。");
@@ -20,7 +21,7 @@ async function call(path, key, body = {}) {
   return result;
 }
 
-export async function beginConnection(expectedEmail) {
+export async function beginConnection(expectedEmail, upgrade = false) {
   const local = chrome.storage.local;
   await local.setAccessLevel({ accessLevel: "TRUSTED_CONTEXTS" });
   const { connectFlow, watch } = await local.get(["connectFlow", "watch"]);
@@ -28,31 +29,39 @@ export async function beginConnection(expectedEmail) {
   const existing = accounts.find(account => account.email === expectedEmail);
   if (expectedEmail && !existing) throw Error("找不到要重新连接的邮箱。");
   expectedEmail ||= accounts.length ? null : watch?.email || null;
+  const canModify = upgrade || !existing || existing.canModify === true;
+  let settings;
   try {
     const response = await fetch(serviceOrigin + "/settings", { credentials: "omit", redirect: "error",
       cache: "no-store", signal: AbortSignal.timeout(4000) });
-    if (!response.ok || !Object.hasOwn(await response.json(), "pushKey")) throw Error();
+    if (!response.ok) throw Error();
+    settings = await response.json();
+    if (!Object.hasOwn(settings, "pushKey")) throw Error();
   } catch {
     throw Error("暂时无法连接授权服务（" + serviceOrigin + "）。可以先使用网页登录提醒。");
   }
+  if (canModify && settings.mailActions !== true) throw Error("请先重启已更新的 GmailChecker 授权服务。");
   const verifier = secret();
   const challenge = b64(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier))));
-  const retryKey = connectFlow?.email === expectedEmail ? connectFlow.key : null;
+  const retryKey = connectFlow?.email === expectedEmail && connectFlow.canModify === canModify ? connectFlow.key : null;
   const key = existing?.key || retryKey || secret();
-  await local.set({ connectFlow: { verifier, challenge, key, email: expectedEmail, at: Date.now() } });
-  await chrome.tabs.create({ url: serviceOrigin + "/oauth/start?challenge=" + challenge });
+  await local.set({ connectFlow: { verifier, challenge, key, email: expectedEmail, canModify, at: Date.now() } });
+  const params = new URLSearchParams({ challenge });
+  if (canModify) params.set("access", "modify");
+  await chrome.tabs.create({ url: serviceOrigin + "/oauth/start?" + params });
 }
 
 export async function exchangeConnection(message) {
   const local = chrome.storage.local;
   const { connectFlow: flow, apiDisconnects = [] } = await local.get(["connectFlow", "apiDisconnects"]);
   if (!flow || flow.challenge !== message.challenge || Date.now() - flow.at > 600000) throw Error("此连接请求已过期。");
-  const { email } = await call("/exchange", flow.key, {
+  const { email, canModify } = await call("/exchange", flow.key, {
     ticket: message.ticket, verifier: flow.verifier, expectedEmail: flow.email ?? null
   });
+  if (flow.canModify && !canModify) throw Error("未获得 Gmail 修改和发送权限。");
   const accounts = await readApiAccounts();
   const previous = accounts.find(account => account.email === email);
-  const account = { ...previous, email, key: flow.key, needsAuth: false, issue: "", pushReady: false,
+  const account = { ...previous, email, key: flow.key, canModify: canModify === true, needsAuth: false, issue: "", pushReady: false,
     pushRetry: null, retry: null };
   await chrome.storage.session.remove(accessKey(email));
   if (previous?.key && previous.key !== flow.key) apiDisconnects.push(previous.key);
@@ -91,18 +100,26 @@ export async function configurePush(binding, ready, retryAt) {
     const { pushKey } = await response.json();
     let enabled = false;
     if (pushKey) {
-      const key = Uint8Array.from(atob(pushKey.replaceAll("-", "+").replaceAll("_", "/")), c => c.charCodeAt(0));
-      const manager = self.registration.pushManager;
-      let subscription = await manager.getSubscription();
-      if (subscription && b64(new Uint8Array(subscription.options.applicationServerKey)) !== pushKey) {
-        await subscription.unsubscribe();
-        subscription = null;
-      }
-      subscription ??= await manager.subscribe({ userVisibleOnly: false, applicationServerKey: key });
+      pendingSubscription ??= subscribeToBrowserPush(pushKey);
+      let subscription;
+      try { subscription = await pendingSubscription; }
+      finally { pendingSubscription = null; }
       ({ enabled } = await call("/subscribe", binding.key, subscription.toJSON()));
     }
     return { pushReady: enabled, pushRetry: Date.now() + (enabled ? 86400000 : 3600000) };
   } catch {
     return { pushReady: false, pushRetry: Date.now() + 900000 };
   }
+}
+
+
+async function subscribeToBrowserPush(pushKey) {
+  const key = Uint8Array.from(atob(pushKey.replaceAll("-", "+").replaceAll("_", "/")), c => c.charCodeAt(0));
+  const manager = self.registration.pushManager;
+  let subscription = await manager.getSubscription();
+  if (subscription && b64(new Uint8Array(subscription.options.applicationServerKey)) !== pushKey) {
+    await subscription.unsubscribe();
+    subscription = null;
+  }
+  return subscription || manager.subscribe({ userVisibleOnly: false, applicationServerKey: key });
 }

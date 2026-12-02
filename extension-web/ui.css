@@ -165,3 +165,53 @@ footer { background: var(--surface); }
 .dot { width: 5px; height: 5px; flex: none; border-radius: 50%; background: var(--accent); }
 .attention .dot { background: var(--warning); }
 .controls { padding: 3px 10px; border-top: 1px solid var(--line); }
+
+.accounts {
+  max-width: 100%;
+  margin-bottom: 3px;
+  padding: 2px 5px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: var(--bg);
+  color: var(--text);
+  font: 600 11px system-ui, sans-serif;
+  text-overflow: ellipsis;
+}
+
+.mail-detail { padding: 8px 16px 13px; }
+.mail-toolbar, .mail-controls {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 3px;
+}
+.mail-toolbar { margin: 0 -6px 8px; }
+.mail-controls a { color: var(--accent); font-size: 11px; padding: 4px; }
+#mail-subject { overflow-wrap: anywhere; }
+.mail-from, .mail-status {
+  color: var(--muted);
+  font-size: 11px;
+  margin-top: 5px;
+  overflow-wrap: anywhere;
+}
+.mail-body {
+  max-height: 284px;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  padding: 10px 0;
+}
+#reply-form { display: grid; gap: 6px; border-top: 1px solid var(--line); padding-top: 5px; }
+#reply-form textarea {
+  width: 100%;
+  min-height: 65px;
+  max-height: 160px;
+  resize: vertical;
+  padding: 6px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+}
+#reply-send { justify-self: end; }

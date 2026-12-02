@@ -1,6 +1,7 @@
 import { OAuth2Client } from "google-auth-library";
 
 export const scope = "https://www.googleapis.com/auth/gmail.readonly";
+export const modifyScope = "https://www.googleapis.com/auth/gmail.modify";
 export const gmailBase = "https://gmail.googleapis.com/gmail/v1/users/me";
 export const fail = (status, message) => Object.assign(new Error(message), { status });
 
@@ -33,10 +34,10 @@ export function googleService(config) {
     return data;
   }
   return {
-    authorize(state, challenge) {
+    authorize(state, challenge, canModify = false) {
       const url = new URL("https://accounts.google.com/o/oauth2/v2/auth");
       url.search = new URLSearchParams({ client_id: config.clientId, redirect_uri: redirect,
-        response_type: "code", access_type: "offline", scope, state, prompt: "select_account consent",
+        response_type: "code", access_type: "offline", scope: canModify ? modifyScope : scope, state, prompt: "select_account consent",
         code_challenge: challenge, code_challenge_method: "S256" });
       return url.href;
     },

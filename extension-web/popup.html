@@ -27,6 +27,25 @@
       <p id="empty" class="empty" role="status" hidden></p>
       <ul id="messages" class="messages" hidden></ul>
     </section>
+    <section id="mail-detail" class="mail-detail" aria-labelledby="mail-subject" hidden>
+      <div class="mail-toolbar">
+        <button id="mail-back" type="button">返回列表</button>
+        <div class="mail-controls">
+          <button id="mail-star" type="button" aria-pressed="false" hidden>加星标</button>
+          <button id="mail-read" type="button" hidden>标为已读</button>
+          <a id="mail-open" target="_blank" rel="noopener noreferrer">在 Gmail 打开</a>
+        </div>
+      </div>
+      <h1 id="mail-subject" dir="auto"></h1>
+      <p id="mail-from" class="mail-from" dir="auto"></p>
+      <p id="mail-body" class="mail-body" dir="auto"></p>
+      <form id="reply-form" hidden>
+        <p id="reply-recipient" class="mail-from"></p>
+        <textarea id="reply-text" rows="3" maxlength="20000" aria-label="回复正文" placeholder="输入回复" required></textarea>
+        <button id="reply-send" class="primary" type="submit">发送回复</button>
+      </form>
+      <p id="mail-status" class="mail-status" role="status" hidden></p>
+    </section>
     <p id="setup" class="setup" hidden></p>
     <p id="issue" class="note" role="alert" hidden></p>
   </main>
@@ -34,12 +53,14 @@
     <div id="connection" class="connection" hidden>
       <div class="connection-text">
         <p id="account" class="account"></p>
+        <select id="accounts" class="accounts" aria-label="Gmail 账号" hidden></select>
         <p id="status" role="status"><span class="dot"></span><span id="status-text">读取状态中…</span></p>
       </div>
       <button id="stop" type="button" class="secondary" hidden>停止提醒</button>
     </div>
     <div id="controls" class="controls" hidden>
       <button id="authorize" type="button" class="secondary" hidden>连接 Gmail（退出网页后继续提醒）</button>
+      <button id="upgrade" type="button" class="secondary" hidden>启用回复和邮件操作</button>
       <button id="web-feed" type="button" class="secondary" hidden>使用网页登录提醒</button>
       <button id="arrival-scope" type="button" class="secondary" hidden></button>
       <button id="alternate" type="button" class="secondary" hidden></button>

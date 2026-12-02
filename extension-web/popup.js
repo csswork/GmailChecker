@@ -1,4 +1,5 @@
 import { isInboxUrl } from "./tabs.js";
+import { previewKey, readApiAccounts } from "./api-accounts.js";
 
 const $ = id => document.getElementById(id);
 let busy = false;
@@ -6,6 +7,11 @@ let action;
 let openUrl;
 let revision = 0;
 let renderedMessages;
+let renderedAccounts;
+let selectedEmail;
+let canModify = false;
+let openedMail;
+let mailBusy = false;
 
 function showIssue(message) {
   $("issue").textContent = message || "";
@@ -24,10 +30,10 @@ function formatTime(time) {
   });
 }
 
-function renderMessages(watch, preview, issue, inboxUrl) {
-  $("inbox").hidden = !watch;
+function renderMessages(watch, preview, issue, inboxUrl, detailsAvailable) {
+  $("inbox").hidden = !watch || Boolean(openedMail);
   const current = preview?.email === watch?.email ? preview : null;
-  const signature = JSON.stringify([current, issue]);
+  const signature = JSON.stringify([current, issue, inboxUrl, detailsAvailable]);
   if (signature === renderedMessages) return;
   renderedMessages = signature;
 
@@ -43,6 +49,14 @@ function renderMessages(watch, preview, issue, inboxUrl) {
     const link = item.querySelector("a");
     link.href = inboxUrl;
     link.dataset.messageId = entry.id;
+    if (detailsAvailable) {
+      link.title = "查看邮件正文";
+      link.onclick = event => {
+        if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+        event.preventDefault();
+        void openMail(watch.email, entry.id, inboxUrl);
+      };
+    }
     const sender = item.querySelector(".sender");
     sender.textContent = entry.sender?.replace(/ <[^<>\s]+>$/, "") || "未知发件人";
     sender.title = entry.sender || "";
@@ -74,12 +88,43 @@ function renderMessages(watch, preview, issue, inboxUrl) {
 
 async function render() {
   const current = ++revision;
-  const [{ watch, issue, needsAuth, apiActivating, pushReady, mailbox }, { hasUnread, tabId, sourceId, unreadPreview }, [tab]] = await Promise.all([
-    chrome.storage.local.get(["watch", "issue", "needsAuth", "apiActivating", "pushReady", "mailbox"]),
+  const [local, session, accounts, [tab]] = await Promise.all([
+    chrome.storage.local.get(["watch", "issue", "activeApiAccount"]),
     chrome.storage.session.get(["hasUnread", "tabId", "sourceId", "unreadPreview"]),
+    readApiAccounts(),
     chrome.tabs.query({ active: true, lastFocusedWindow: true })
   ]);
+  const account = accounts.find(item => item.email === local.activeApiAccount) || accounts[0];
+  const snapshotKey = account && previewKey(account.email);
+  const apiPreview = account && (await chrome.storage.session.get(snapshotKey))[snapshotKey];
+  const showingWebsite = !account || (!account.watch && account.email === local.watch?.email);
+  const unreadPreview = apiPreview || (showingWebsite ? session.unreadPreview : null);
   if (current !== revision) return;
+
+  selectedEmail = account?.email;
+  canModify = Boolean(account?.canModify && !account.needsAuth);
+  if (openedMail && openedMail.email !== selectedEmail) openedMail = null;
+  const watch = account ? account.watch || { email: account.email, mode: "api" } : local.watch;
+  const issue = account ? account.issue : local.issue;
+  const { hasUnread, tabId, sourceId } = session;
+  const { needsAuth, pushReady, mailbox } = account || {};
+  const apiActivating = Boolean(account && !account.watch);
+  const picker = $("accounts");
+  picker.hidden = accounts.length < 2;
+  if (accounts.length > 1) {
+    const signature = JSON.stringify(accounts.map(item => item.email));
+    if (signature !== renderedAccounts) {
+      picker.replaceChildren(...accounts.map(item => {
+        const option = document.createElement("option");
+        option.value = item.email;
+        option.textContent = item.email;
+        return option;
+      }));
+      renderedAccounts = signature;
+    }
+    picker.value = selectedEmail;
+    picker.disabled = busy || mailBusy;
+  }
   $("mail-icon").src = hasUnread ? "icons/mail-128.png" : "icons/idle-128.png";
   const onInbox = isInboxUrl(tab?.url);
   const feed = watch?.mode === "feed";
@@ -92,11 +137,12 @@ async function render() {
   $("scope").textContent = feed || api ? "主要收件箱" : "收件箱";
   $("status-text").textContent = (issue ? "提醒待恢复" : apiActivating ? "正在连接 Gmail" : monitoring) + checked;
   $("status").className = issue ? "attention" : "connected";
+  $("account").hidden = accounts.length > 1;
   $("account").textContent = watch?.email || "";
   $("account").title = watch?.email || "";
   $("setup").hidden = Boolean(watch);
   $("setup").textContent = "连接 Gmail 后，退出网页版也能查看未读邮件。";
-  renderMessages(watch, unreadPreview, issue, openUrl);
+  renderMessages(watch, unreadPreview, issue, openUrl, Boolean(apiPreview && account && !needsAuth));
   $("primary").textContent = busy ? "处理中…" : { authorize: needsAuth ? "重新连接 Gmail" : "连接 Gmail", check: "立即检查", "enable-feed": "开启后台提醒", open: "打开 Gmail" }[action];
   const offerFeed = watch && !feed && !api;
   $("alternate").hidden = api || apiActivating || (!offerFeed && !onInbox);
@@ -108,25 +154,28 @@ async function render() {
   $("rebind").hidden = api || apiActivating || !(watch && issue);
   $("rebind").textContent = onInbox ? "绑定此页" : "打开收件箱";
   $("rebind").dataset.action = onInbox ? (feed ? "enable-feed" : "connect") : "open";
-  $("authorize").hidden = !watch || api || apiActivating || action === "authorize";
+  $("authorize").hidden = !watch || (!api && action === "authorize");
+  $("authorize").textContent = api ? "添加 Gmail 账号" : "连接 Gmail（退出网页后继续提醒）";
+  $("upgrade").hidden = !account || account.canModify || apiActivating;
   $("web-feed").hidden = Boolean(watch || apiActivating);
   $("web-feed").dataset.action = onInbox ? "enable-feed" : "open";
   $("web-feed").textContent = onInbox ? "开启网页登录提醒" : "打开 Gmail 使用网页登录提醒";
   $("arrival-scope").hidden = !api;
   $("arrival-scope").textContent = mailbox ? "仅提醒主要收件箱未读新信" : "提醒全部收件箱新信（含已读）";
-  $("controls").hidden = $("authorize").hidden && $("alternate").hidden && $("rebind").hidden && $("web-feed").hidden && $("arrival-scope").hidden;
+  $("controls").hidden = $("authorize").hidden && $("upgrade").hidden && $("alternate").hidden && $("rebind").hidden && $("web-feed").hidden && $("arrival-scope").hidden;
   showIssue(issue);
-  for (const button of document.querySelectorAll("button")) button.disabled = busy;
+  for (const button of document.querySelectorAll("button")) button.disabled = busy || mailBusy;
+  renderMailControls();
 }
-async function act(command) {
-  if (busy) return;
+async function act(command, email) {
+  if (busy || mailBusy) return;
   busy = true;
   let error;
   try {
     await render();
     if (command === "open") await chrome.tabs.create({ url: openUrl });
     else {
-      const reply = await chrome.runtime.sendMessage({ action: command });
+      const reply = await chrome.runtime.sendMessage({ action: command, email });
       if (!reply?.ok) error = reply?.error || "后台未响应，请重试。";
     }
   } catch (e) { error = e.message; }
@@ -134,15 +183,118 @@ async function act(command) {
   await render();
   if (error) showIssue(error);
 }
+function plainHtml(html) {
+  // Template contents are inert. Render only their text, including no remote images or styles.
+  const template = document.createElement("template");
+  template.innerHTML = html;
+  const content = template.content;
+  for (const node of content.querySelectorAll("script,style,template,iframe,object,noscript,svg,[hidden]")) node.remove();
+  for (const line of content.querySelectorAll("br,p,div,li,blockquote,tr,h1,h2,h3,h4,hr")) line.after("\n");
+  return content.textContent.trim();
+}
+
+function renderMailControls() {
+  $("mail-detail").hidden = !openedMail;
+  if (!openedMail) return;
+  const detail = openedMail.detail;
+  $("mail-read").hidden = !canModify || !detail?.unread;
+  $("mail-star").hidden = !canModify || !detail;
+  $("mail-star").textContent = detail?.starred ? "取消星标" : "加星标";
+  $("mail-star").setAttribute("aria-pressed", String(Boolean(detail?.starred)));
+  $("reply-form").hidden = !canModify || !detail?.replyTo;
+  $("reply-recipient").textContent = detail?.replyTo ? openedMail.email + " → " + detail.replyTo : "";
+}
+
+function mailStatus(message) {
+  $("mail-status").textContent = message;
+  $("mail-status").hidden = !message;
+}
+
+async function mailRequest(action, mail, fields) {
+  const result = await chrome.runtime.sendMessage({ action, email: mail.email, id: mail.id, ...fields });
+  if (!result?.ok) throw Error(result?.error || "后台未响应，请稍后重试。");
+  return result.data;
+}
+
+async function openMail(email, id, inboxUrl) {
+  if (busy || mailBusy) return;
+  const mail = { email, id };
+  openedMail = mail;
+  $("mail-subject").textContent = "正在读取邮件…";
+  $("mail-from").textContent = "";
+  $("mail-body").textContent = "";
+  $("mail-open").href = inboxUrl;
+  $("reply-text").value = "";
+  mailStatus("");
+  await render();
+  try {
+    mail.detail = await mailRequest("message-detail", mail);
+    if (openedMail !== mail) return;
+    const { subject, from, body, html } = mail.detail;
+    $("mail-subject").textContent = subject || "（无主题）";
+    $("mail-from").textContent = from;
+    $("mail-body").textContent = (html ? plainHtml(body) : body) || "暂无可显示的正文。";
+    renderMailControls();
+    $("mail-back").focus();
+  } catch (error) {
+    if (openedMail !== mail) return;
+    $("mail-subject").textContent = "暂时无法读取邮件";
+    mailStatus(error.message);
+  }
+}
+
+async function changeMail(action, fields) {
+  const mail = openedMail;
+  if (!mail?.detail || !canModify || busy || mailBusy) return;
+  mailBusy = true;
+  mailStatus("处理中…");
+  await render();
+  try {
+    const data = await mailRequest(action, mail, fields);
+    if (openedMail !== mail) return;
+    if (action === "send-reply") {
+      $("reply-text").value = "";
+      mailStatus("回复已发送。");
+    } else {
+      Object.assign(mail.detail, data);
+      mailStatus(action === "mark-read" ? "已标记为已读。" : data.starred ? "已加星标。" : "已取消星标。");
+    }
+  } catch (error) {
+    if (openedMail === mail) mailStatus(error.message);
+  } finally {
+    mailBusy = false;
+    await render();
+  }
+}
+
+$("mail-back").onclick = () => {
+  const id = openedMail?.id;
+  openedMail = null;
+  void render().then(() => [...$("messages").querySelectorAll("a")]
+    .find(link => link.dataset.messageId === id)?.focus());
+};
+$("mail-read").onclick = () => changeMail("mark-read");
+$("mail-star").onclick = () => changeMail("set-star", { starred: !openedMail.detail.starred });
+$("reply-form").onsubmit = event => {
+  event.preventDefault();
+  const recipient = openedMail?.detail?.replyTo;
+  const text = $("reply-text").value;
+  if (recipient && text.trim()) void changeMail("send-reply", { recipient, text });
+};
+$("upgrade").onclick = () => act("authorize-modify", selectedEmail);
 $("web-feed").onclick = () => act($("web-feed").dataset.action);
-$("arrival-scope").onclick = () => act("toggle-inbox-arrivals");
+$("arrival-scope").onclick = () => act("toggle-inbox-arrivals", selectedEmail);
 $("authorize").onclick = () => act("authorize");
-$("primary").onclick = () => act(action);
+$("primary").onclick = () => act(action, selectedEmail);
 $("alternate").onclick = () => act($("alternate").dataset.action);
 $("rebind").onclick = () => act($("rebind").dataset.action);
-$("stop").onclick = () => act("stop");
+$("stop").onclick = () => act("stop", selectedEmail);
+$("accounts").onchange = event => chrome.storage.local.set({ activeApiAccount: event.target.value });
 chrome.storage.onChanged.addListener((changes, area) => {
-  if (area === "local" && (changes.watch || changes.issue || changes.mailbox || changes.needsAuth || changes.pushReady || changes.apiActivating) ||
-      area === "session" && (changes.hasUnread || changes.tabId || changes.sourceId || changes.unreadPreview)) void render();
+  const keys = Object.keys(changes);
+  if (area === "local" && (changes.watch || changes.issue || changes.apiAccounts || changes.activeApiAccount ||
+      keys.some(key => key.startsWith("apiAccount:"))) ||
+      area === "session" && (changes.hasUnread || changes.tabId || changes.sourceId || changes.unreadPreview ||
+      keys.some(key => key.startsWith("apiPreview:")))) void render();
 });
 void render();
