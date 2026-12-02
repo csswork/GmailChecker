@@ -1,0 +1,8 @@
+{
+  "name": "gmailchecker",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "cd server && node --env-file=.env index.js"
+  }
+}

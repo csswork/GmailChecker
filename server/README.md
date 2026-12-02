@@ -1,5 +1,7 @@
 # GmailChecker 独立授权服务
 
+首次连接真实 Gmail 账号，请从[本地配置指南](../docs/local-setup.md)开始。下文还包括模拟联调、部署变量和推送配置。
+
 发布方运行一个 Node 服务和一个持久化 SQLite 数据库。浏览器用 Google 的 OAuth 页面完成授权，Chrome 扩展用短期访问令牌直接查询 Gmail。服务器保存加密的刷新令牌、安装会话的哈希和推送订阅。服务器也会获得能读取邮箱的凭据，应按这个权限边界管理密钥和部署访问。Google 登录、Gmail 查询和 Web Push 都不需要常开的 Gmail 标签页。
 
 ## 本地联调
@@ -21,7 +23,7 @@ npm run test:browser
 1. 在 Google Cloud 启用 Gmail API，配置 Google Auth Platform、测试邮箱和 `https://www.googleapis.com/auth/gmail.readonly`。创建 **Web application** OAuth 客户端，将重定向 URI 精确设置为 `http://localhost:8787/oauth/callback`。正式部署改为服务自己的 HTTPS 地址。
 2. 在 Chrome 直接加载仓库的 `extension-web/`，复制扩展管理页显示的扩展 ID。这个目录已配置本地服务源。对外分发时执行 `node scripts/build-extension.mjs https://你的服务域名`，将生成的 `dist/GmailChecker/` 作为发行包，并在服务端配置发行版对应的扩展 ID。
 3. 在 `server/.env` 写入下表中的必需变量，限制文件权限。使用 `openssl rand -base64 32` 生成 TOKEN_KEY。开发者提供 OAuth 密钥；用户只和 Google 授权页面交互。
-4. 在 `server` 目录执行 `node --env-file=.env index.js`。从任意网页打开扩展，点「连接 Gmail」。已有网页登录模式可以从弹窗升级。需要切换邮箱时先断开原邮箱。
+4. 在项目根目录执行 `npm run dev`。服务读取 `server/.env`，默认数据库为 `server/gmail.sqlite`。从任意网页打开扩展，点「连接 Gmail」。已有网页登录模式可以从弹窗升级。需要切换邮箱时先断开原邮箱。
 5. 验收：退出 Gmail 网页，保持 Chrome 在线。等待短期访问令牌到期后，向主要分类发一封邮件。检查角标与发件人通知，再从手机读掉它。已读状态应在同步后反映在角标上。撤销授权后应提示「重新连接 Gmail」。
 
 | 环境变量 | 配置 |
