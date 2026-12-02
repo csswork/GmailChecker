@@ -12,6 +12,9 @@ let selectedEmail;
 let canModify = false;
 let openedMail;
 let mailBusy = false;
+let senders = [];
+let composingEmail = null;
+let renderedSenders;
 
 function showIssue(message) {
   $("issue").textContent = message || "";
@@ -31,7 +34,7 @@ function formatTime(time) {
 }
 
 function renderMessages(watch, preview, issue, inboxUrl, detailsAvailable) {
-  $("inbox").hidden = !watch || Boolean(openedMail);
+  $("inbox").hidden = !watch || Boolean(openedMail) || composingEmail !== null;
   const current = preview?.email === watch?.email ? preview : null;
   const signature = JSON.stringify([current, issue, inboxUrl, detailsAvailable]);
   if (signature === renderedMessages) return;
@@ -103,6 +106,7 @@ async function render() {
 
   selectedEmail = account?.email;
   canModify = Boolean(account?.canModify && !account.needsAuth);
+  senders = accounts.filter(item => item.canModify && !item.needsAuth).map(item => item.email);
   if (openedMail && openedMail.email !== selectedEmail) openedMail = null;
   const watch = account ? account.watch || { email: account.email, mode: "api" } : local.watch;
   const issue = account ? account.issue : local.issue;
@@ -140,7 +144,7 @@ async function render() {
   $("account").hidden = accounts.length > 1;
   $("account").textContent = watch?.email || "";
   $("account").title = watch?.email || "";
-  $("setup").hidden = Boolean(watch);
+  $("setup").hidden = Boolean(watch) || composingEmail !== null;
   $("setup").textContent = "连接 Gmail 后，退出网页版也能查看未读邮件。";
   renderMessages(watch, unreadPreview, issue, openUrl, Boolean(apiPreview && account && !needsAuth));
   $("primary").textContent = busy ? "处理中…" : { authorize: needsAuth ? "重新连接 Gmail" : "连接 Gmail", check: "立即检查", "enable-feed": "开启后台提醒", open: "打开 Gmail" }[action];
@@ -163,9 +167,10 @@ async function render() {
   $("arrival-scope").hidden = !api;
   $("arrival-scope").textContent = mailbox ? "仅提醒主要收件箱未读新信" : "提醒全部收件箱新信（含已读）";
   $("controls").hidden = $("authorize").hidden && $("upgrade").hidden && $("alternate").hidden && $("rebind").hidden && $("web-feed").hidden && $("arrival-scope").hidden;
-  showIssue(issue);
+  showIssue(composingEmail === null ? issue : "");
   for (const button of document.querySelectorAll("button")) button.disabled = busy || mailBusy;
   renderMailControls();
+  renderCompose();
 }
 async function act(command, email) {
   if (busy || mailBusy) return;
@@ -194,7 +199,7 @@ function plainHtml(html) {
 }
 
 function renderMailControls() {
-  $("mail-detail").hidden = !openedMail;
+  $("mail-detail").hidden = !openedMail || composingEmail !== null;
   if (!openedMail) return;
   const detail = openedMail.detail;
   $("mail-read").hidden = !canModify || !detail?.unread;
@@ -211,9 +216,67 @@ function mailStatus(message) {
 }
 
 async function mailRequest(action, mail, fields) {
-  const result = await chrome.runtime.sendMessage({ action, email: mail.email, id: mail.id, ...fields });
-  if (!result?.ok) throw Error(result?.error || "后台未响应，请稍后重试。");
+  const sending = action === "send-mail" || action === "send-reply";
+  const unavailable = sending ? "未能确认发送结果。请先检查 Gmail 的「已发送邮件」，再决定是否重试。"
+    : "后台未响应，请稍后重试。";
+  const result = await chrome.runtime.sendMessage({ action, email: mail.email, id: mail.id, ...fields }).catch(() => null);
+  if (!result?.ok) throw Error(result?.error || unavailable);
   return result.data;
+}
+
+function renderCompose() {
+  const composing = composingEmail !== null;
+  $("compose").hidden = !composing;
+  $("compose-open").hidden = composing || !senders.length;
+  $("primary").hidden = composing;
+  $("popup-footer").hidden = composing;
+  if (!composing) return;
+
+  const hasSender = senders.includes(composingEmail);
+  const choices = hasSender ? senders : [composingEmail, ...senders];
+  const signature = JSON.stringify([choices, hasSender ? "" : composingEmail]);
+  const from = $("compose-from");
+  if (signature !== renderedSenders) {
+    from.replaceChildren(...choices.map(email => {
+      const option = document.createElement("option");
+      option.value = email;
+      option.disabled = !senders.includes(email);
+      option.textContent = email ? email + (option.disabled ? "（需要授权）" : "") : "选择发件账号";
+      return option;
+    }));
+    renderedSenders = signature;
+  }
+  from.value = composingEmail;
+  $("compose-fields").disabled = busy || mailBusy;
+  $("compose-send").disabled = busy || mailBusy || !hasSender;
+}
+
+function composeStatus(message) {
+  $("compose-status").textContent = message;
+  $("compose-status").hidden = !message;
+}
+
+async function sendNewMail(event) {
+  event.preventDefault();
+  if (busy || mailBusy || !senders.includes(composingEmail)) return;
+  const email = composingEmail;
+  const to = $("compose-to").value;
+  const subject = $("compose-subject").value;
+  const text = $("compose-text").value;
+  mailBusy = true;
+  composeStatus("正在发送…");
+  renderCompose();
+  $("compose-back").disabled = true;
+  try {
+    await mailRequest("send-mail", { email }, { to, subject, text });
+    $("compose-form").reset();
+    composeStatus("邮件已发送。");
+  } catch (error) {
+    composeStatus(error.message);
+  } finally {
+    mailBusy = false;
+    await render();
+  }
 }
 
 async function openMail(email, id, inboxUrl) {
@@ -281,6 +344,26 @@ $("reply-form").onsubmit = event => {
   const text = $("reply-text").value;
   if (recipient && text.trim()) void changeMail("send-reply", { recipient, text });
 };
+$("compose-open").onclick = async () => {
+  if (busy || mailBusy || !senders.length) return;
+  composingEmail = senders.includes(selectedEmail) ? selectedEmail : "";
+  $("compose-form").reset();
+  composeStatus("");
+  await render();
+  $(composingEmail ? "compose-to" : "compose-from").focus();
+};
+$("compose-back").onclick = async () => {
+  if (mailBusy) return;
+  composingEmail = null;
+  await render();
+  const target = $("compose-open").hidden ? $("primary") : $("compose-open");
+  target.focus();
+};
+$("compose-from").onchange = event => {
+  composingEmail = event.target.value;
+  renderCompose();
+};
+$("compose-form").onsubmit = sendNewMail;
 $("upgrade").onclick = () => act("authorize-modify", selectedEmail);
 $("web-feed").onclick = () => act($("web-feed").dataset.action);
 $("arrival-scope").onclick = () => act("toggle-inbox-arrivals", selectedEmail);

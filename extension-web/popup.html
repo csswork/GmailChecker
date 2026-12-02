@@ -13,7 +13,10 @@
       <img id="mail-icon" src="icons/idle-128.png" width="18" height="18" alt="">
       <span>GmailChecker</span>
     </div>
-    <button id="primary" type="button" class="primary" disabled>连接 Gmail</button>
+    <div class="topbar-actions">
+      <button id="compose-open" type="button" class="primary" hidden>写邮件</button>
+      <button id="primary" type="button" class="primary" disabled>连接 Gmail</button>
+    </div>
   </header>
   <main>
     <section id="inbox" aria-labelledby="inbox-heading" hidden>
@@ -46,10 +49,30 @@
       </form>
       <p id="mail-status" class="mail-status" role="status" hidden></p>
     </section>
+    <section id="compose" class="compose" aria-labelledby="compose-heading" hidden>
+      <div class="compose-header">
+        <h1 id="compose-heading">写邮件</h1>
+        <button id="compose-back" type="button">返回</button>
+      </div>
+      <form id="compose-form">
+        <fieldset id="compose-fields">
+          <label for="compose-from">发件账号</label>
+          <select id="compose-from" required></select>
+          <label for="compose-to">收件人</label>
+          <input id="compose-to" type="email" multiple required maxlength="4000" placeholder="多个地址用英文逗号分隔">
+          <label for="compose-subject">主题</label>
+          <input id="compose-subject" dir="auto" required maxlength="500">
+          <label for="compose-text">正文</label>
+          <textarea id="compose-text" dir="auto" rows="6" required maxlength="20000"></textarea>
+        </fieldset>
+        <p id="compose-status" class="mail-status" role="status" hidden></p>
+        <button id="compose-send" class="primary" type="submit">发送邮件</button>
+      </form>
+    </section>
     <p id="setup" class="setup" hidden></p>
     <p id="issue" class="note" role="alert" hidden></p>
   </main>
-  <footer>
+  <footer id="popup-footer">
     <div id="connection" class="connection" hidden>
       <div class="connection-text">
         <p id="account" class="account"></p>

@@ -105,6 +105,10 @@ test("real Chrome popup, multi-account OAuth, silent refresh, Pub/Sub fanout, re
         keys: { p256dh: "X".repeat(87), auth: "X".repeat(22) } }) };
     };
     const realFetch = globalThis.fetch;
+    const htmlBody = btoa(String.fromCharCode(...new TextEncoder().encode(
+      "<p>Full message</p><p>发件人：测试</p><p>发送时间：2026年12月2日</p>" +
+      "<img src=https://tracking.example.test/pixel><script>Tracking</script>"
+    )));
     self.fixture = { cursor: 10, unread: false, rejectToken: false };
     self.other = { cursor: 10, unread: true, labels: ["UNREAD"] };
     globalThis.fetch = (url, options) => {
@@ -135,8 +139,9 @@ test("real Chrome popup, multi-account OAuth, silent refresh, Pub/Sub fanout, re
       }
       if (path === "messages/abc" || path === "messages/def") body = {
         threadId:"fixture-thread", labelIds:f.labels || ["UNREAD"], internalDate:String(Date.now()), snippet:"Example",
-        payload:{mimeType:"text/html", body:{data:btoa("<p>Full message</p><img src=https://tracking.example.test/pixel><script>Tracking</script>")},
-          headers:[{name:"From", value:"Alice <alice@example.test>"},{name:"Reply-To",value:"reply@example.test"},
+        payload:{mimeType:"text/html", body:{data:htmlBody},
+          headers:[{name:"Content-Type",value:"text/html; charset=gbk"},
+            {name:"From", value:"Alice <alice@example.test>"},{name:"Reply-To",value:"reply@example.test"},
             {name:"Message-ID",value:"<mail-id@example.test>"},{name:"Subject",value:account === "other@example.test" ? "Other mailbox" : "Hello"}]}
       };
       if (path === "messages/abc/modify") {
@@ -148,9 +153,18 @@ test("real Chrome popup, multi-account OAuth, silent refresh, Pub/Sub fanout, re
         body = { id:"abc", labelIds:f.labels };
       }
       if (path === "messages/send") {
-        if (options.method !== "POST" || account !== "other@example.test") throw Error("wrong mailbox for reply");
-        self.sentReply = JSON.parse(options.body);
-        body = { id:"sent", threadId:"fixture-thread" };
+        if (options.method !== "POST") throw Error("expected send POST");
+        const message = JSON.parse(options.body);
+        if (message.threadId) {
+          if (account !== "other@example.test") throw Error("wrong mailbox for reply");
+          self.sentReply = message;
+          body = { id:"sent", threadId:"fixture-thread" };
+        } else {
+          self.sentMail ||= [];
+          self.sentMail.push({ account, message });
+          if (self.failSend) return Promise.resolve(new Response("{}", {status:503}));
+          body = { id:"sent-new" };
+        }
       }
       if (!body) throw Error("unexpected Gmail request");
       return Promise.resolve(Response.json(body));
@@ -254,7 +268,7 @@ test("real Chrome popup, multi-account OAuth, silent refresh, Pub/Sub fanout, re
   await wait(async () => await popup.locator("#unread-count").textContent() === "2");
   await popup.locator(".message").first().click();
   const detail = popup.locator("#mail-detail");
-  await detail.getByText("Full message", {exact:true}).waitFor();
+  await detail.getByText(/Full message\s+发件人：测试\s+发送时间：2026年12月2日/).waitFor();
   assert.equal(await detail.locator("img,script").count(), 0);
   assert.match(await detail.locator("#reply-recipient").textContent(), /other@example.test → reply@example.test/);
   await detail.getByRole("button", {name:"加星标",exact:true}).click();
@@ -271,6 +285,47 @@ test("real Chrome popup, multi-account OAuth, silent refresh, Pub/Sub fanout, re
   await detail.getByRole("button", {name:"返回列表"}).click();
   await wait(async () => await popup.locator("#unread-count").textContent() === "1");
   assert.equal(await worker.evaluate(async () => await chrome.action.getBadgeText({})), "2");
+  await popup.getByRole("button", {name:"写邮件",exact:true}).click();
+  const compose = popup.getByRole("region", {name:"写邮件"});
+  const from = compose.getByLabel("发件账号");
+  assert.equal(await from.inputValue(), second);
+  await from.selectOption(first);
+  const to = compose.getByLabel("收件人");
+  const subject = compose.getByLabel("主题");
+  const text = compose.getByLabel("正文");
+  const send = compose.getByRole("button", {name:"发送邮件",exact:true});
+  await to.fill("alice@example.test,bob@example.test");
+  await subject.fill("Notes from Chrome");
+  await text.fill("你好，记录已更新。");
+  await worker.evaluate(() => { self.failSend = true; });
+  await send.click();
+  await compose.getByRole("status").filter({hasText:"未能确认发送结果"}).waitFor();
+  assert.equal(await to.inputValue(), "alice@example.test,bob@example.test");
+  assert.equal(await subject.inputValue(), "Notes from Chrome");
+  assert.equal(await text.inputValue(), "你好，记录已更新。");
+  assert.equal(await worker.evaluate(() => self.sentMail.length), 1);
+  await worker.evaluate(() => { self.failSend = false; });
+  await send.click();
+  await compose.getByText("邮件已发送。", {exact:true}).waitFor();
+  assert.equal(await to.inputValue(), "");
+  const sentMail = await worker.evaluate(() => self.sentMail);
+  assert.equal(sentMail.length, 2);
+  assert.equal(sentMail[1].account, first);
+  assert.deepEqual(Object.keys(sentMail[1].message), ["raw"]);
+  const [newHeaders, newBody] = Buffer.from(sentMail[1].message.raw, "base64url").toString().split("\r\n\r\n");
+  assert.match(newHeaders, /From: fixture@example.test\r\nTo: alice@example.test,\r\n bob@example.test\r\nSubject: Notes from Chrome/);
+  assert.equal(Buffer.from(newBody, "base64").toString(), "你好，记录已更新。");
+  await compose.getByRole("button", {name:"返回",exact:true}).click();
+  assert.equal(await picker.inputValue(), second);
+  const readonlyResult = await popup.evaluate(async email => {
+    const key = "apiAccount:" + email;
+    const { [key]: record } = await chrome.storage.local.get(key);
+    await chrome.storage.local.set({ [key]: { ...record, canModify: false } });
+    return chrome.runtime.sendMessage({ action: "send-mail", email,
+      to: "alice@example.test", subject: "Blocked", text: "Blocked" });
+  }, second);
+  assert.deepEqual(readonlyResult, { ok:false, error:"请先为这个账号启用邮件操作。" });
+  assert.equal(await worker.evaluate(() => self.sentMail.length), 2);
   await popup.getByRole("button", {name:"断开 Gmail"}).click();
   await wait(() => revokedAccounts.has(second));
   await wait(async () => await worker.evaluate(async () => await chrome.action.getBadgeText({}) === "1"));

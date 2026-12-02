@@ -49,7 +49,7 @@ export function gmailApi(getAccess) {
     attachment: (messageId, attachmentId) => request(
       "messages/" + encodeURIComponent(messageId) + "/attachments/" + encodeURIComponent(attachmentId), { fields: "data" }),
     changeLabels: (id, labels) => request("messages/" + encodeURIComponent(id) + "/modify", { fields: "id,labelIds" }, labels),
-    reply: message => request("messages/send", { fields: "id,threadId" }, message),
+    send: message => request("messages/send", { fields: "id,threadId" }, message),
     inboxArrivals: {
       profile,
       history: (_email, cursor, pageToken) => request("history", {

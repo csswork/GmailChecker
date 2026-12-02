@@ -44,6 +44,7 @@ body, h1, p { margin: 0; }
 }
 .brand { display: flex; align-items: center; gap: 7px; font-weight: 650; }
 .brand img { display: block; flex: none; }
+.topbar-actions { display: flex; gap: 5px; }
 button {
   border: 1px solid transparent;
   border-radius: 7px;
@@ -202,11 +203,8 @@ footer { background: var(--surface); }
   padding: 10px 0;
 }
 #reply-form { display: grid; gap: 6px; border-top: 1px solid var(--line); padding-top: 5px; }
-#reply-form textarea {
+#reply-form textarea, .compose input, .compose select, .compose textarea {
   width: 100%;
-  min-height: 65px;
-  max-height: 160px;
-  resize: vertical;
   padding: 6px;
   border: 1px solid var(--line);
   border-radius: 5px;
@@ -214,4 +212,13 @@ footer { background: var(--surface); }
   color: var(--text);
   font: inherit;
 }
-#reply-send { justify-self: end; }
+#reply-form textarea, .compose textarea { min-height: 65px; max-height: 160px; resize: vertical; }
+#reply-send, #compose-send { justify-self: end; }
+
+.compose { padding: 12px 16px 15px; }
+.compose-header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 9px; }
+#compose-form { display: grid; gap: 8px; }
+.compose fieldset { min-width: 0; margin: 0; padding: 0; border: 0; }
+.compose label { display: block; margin-bottom: 3px; color: var(--muted); font-size: 11px; }
+.compose input, .compose select { display: block; margin-bottom: 8px; }
+.compose textarea { display: block; }

@@ -10,7 +10,7 @@ import { connectMailbox, syncMailbox } from "./sync.js";
 import { serviceOrigin } from "./service-origin.js";
 import { beginConnection, exchangeConnection, finishDisconnect, getAccess, configurePush } from "./api-connection.js";
 import { gmailApi, scanApi } from "./api-inbox.js";
-import { mailDetail, replyMessage } from "./mail-content.js";
+import { mailDetail, newMessage, replyMessage } from "./mail-content.js";
 import { accessKey, accountKey, previewKey, readApiAccounts, migrateApiState } from "./api-accounts.js";
 
 const local = chrome.storage.local;
@@ -461,7 +461,10 @@ self.addEventListener("pushsubscriptionchange", event =>
   event.waitUntil(run(() => resetAccountChecks({ pushRetry: null, pushReady: false }))));
 
 async function operateOnMail(email, message) {
-  if (!email || typeof message.id !== "string" || !/^[\w-]{1,128}$/.test(message.id)) throw Error("邮件或邮箱无效。");
+  const composing = message.action === "send-mail";
+  if (!email || (!composing && (typeof message.id !== "string" || !/^[\w-]{1,128}$/.test(message.id)))) {
+    throw Error("邮件或邮箱无效。");
+  }
   const key = accountKey(email);
   const { [key]: account } = await local.get(key);
   if (account?.email !== email || account.needsAuth) throw Error("请先连接或重新授权这个 Gmail 账号。");
@@ -471,14 +474,14 @@ async function operateOnMail(email, message) {
   const api = gmailApi(force => getAccess(account, force));
   try {
     if (readOnly) return await mailDetail(api, message.id);
-    if (message.action === "send-reply") {
-      const original = await api.detail(message.id);
-      const reply = replyMessage(email, original, message.recipient, message.text);
+    if (composing || message.action === "send-reply") {
+      const outgoing = composing ? newMessage(email, message.to, message.subject, message.text)
+        : replyMessage(email, await api.detail(message.id), message.recipient, message.text);
       try {
-        const sent = await api.reply(reply);
-        if (!sent.id) throw Error();
+        const sent = await api.send(outgoing);
+        if (!sent?.id) throw Error();
       } catch (error) {
-        if (error.status >= 400 && error.status < 500) throw error;
+        if (error.status >= 400 && error.status < 500 && error.status !== 408) throw error;
         throw Error("未能确认发送结果。请先检查 Gmail 的「已发送邮件」，再决定是否重试。");
       }
       return;
@@ -508,7 +511,8 @@ const actions = new Map([
   ["connect", connect], ["enable-feed", enableFeed], ["check", email => check(email, true)],
   ["stop", email => email ? stopApi(email) : stop()], ["authorize", email => beginConnection(email)],
   ["toggle-inbox-arrivals", toggleInboxArrivals], ["authorize-modify", email => beginConnection(email, true)],
-  ["message-detail", operateOnMail], ["mark-read", operateOnMail], ["set-star", operateOnMail], ["send-reply", operateOnMail]
+  ["message-detail", operateOnMail], ["mark-read", operateOnMail], ["set-star", operateOnMail],
+  ["send-reply", operateOnMail], ["send-mail", operateOnMail]
 ]);
 chrome.runtime.onMessage.addListener((message, sender, reply) => {
   if (message?.action === "gmail-changed" && sender.id === chrome.runtime.id &&
