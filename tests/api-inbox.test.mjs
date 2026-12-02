@@ -19,6 +19,21 @@ test("first scan counts paged primary results by unique message ID and stays qui
   assert.equal(snapshot.count, "3");
   assert.deepEqual(arrivals, []);
 });
+test("an empty Gmail messages.list response displays zero unread messages", async t => {
+  const fetch = t.mock.method(globalThis, "fetch", async url => {
+    if (url.pathname.endsWith("/profile")) return Response.json({ emailAddress: email, historyId: "25" });
+    assert.ok(url.pathname.endsWith("/messages"));
+    return new Response(null, { status: 204 });
+  });
+  const { snapshot, arrivals } = await scanApi(gmailApi(async () => "token"), null, email);
+  assert.deepEqual(snapshot, { email, cursor: "25", count: "0", entries: [] });
+  assert.deepEqual(arrivals, []);
+  assert.equal(fetch.mock.callCount(), 2);
+});
+test("invalid Gmail JSON reports a retryable error for the endpoint", async t => {
+  t.mock.method(globalThis, "fetch", async () => new Response("", { status: 200 }));
+  await assert.rejects(gmailApi(async () => "token").profile(), { message: /Gmail 接口 profile/, status: 502 });
+});
 test("re-marked unread, removed and post-snapshot messages do not trigger a new-mail alert", async () => {
   const result = await scanApi(fixture(), { cursor: "20" }, email);
   assert.deepEqual(result.arrivals, ["new"]);

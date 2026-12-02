@@ -2,11 +2,11 @@
 
 GmailChecker 在 Chrome 工具栏显示 Gmail 主要收件箱的未读数，点击图标可以预览邮件。独立授权和网页登录提醒共用一个扩展。
 
-第一次用自己的 Gmail 连接本地服务，请按[本地配置指南](docs/local-setup.md)创建 Google 凭据、填写 `server/.env` 并验证收信。
+第一次用自己的 Gmail 连接本地服务，请按[本地配置指南](docs/local-setup.html)创建 Google 凭据、填写 `server/.env` 并验证收信。
 
 ## 安装或更新
 
-在 Chrome 120 或更新版本打开 `chrome://extensions`，启用「开发者模式」，点「加载已解压的扩展程序」并选择 **`extension-web/`**。本地开发可以直接加载这个目录。已从此目录安装的用户点击卡片上的「重新加载」，确认版本为 **0.6.0**，再打开工具栏弹窗。
+在 Chrome 120 或更新版本打开 `chrome://extensions`，启用「开发者模式」，点「加载已解压的扩展程序」并选择 **`extension-web/`**。本地开发可以直接加载这个目录。已从此目录安装的用户点击卡片上的「重新加载」，再打开工具栏弹窗。
 
 旧 `extension/` 是单独的 Chrome Identity API 版。原来加载这个路径的用户需要加载一次 `extension-web/` 并重新连接邮箱，确认收到提醒后可以停用旧卡片。Chrome 按扩展 ID 隔离绑定记录。以前从 `dist/GmailChecker` 安装的用户也可以在原目录更新发行包。
 

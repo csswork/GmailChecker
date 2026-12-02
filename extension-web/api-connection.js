@@ -8,7 +8,13 @@ async function call(path, key, body = {}) {
   const response = await fetch(serviceOrigin + path, { method: "POST", credentials: "omit", redirect: "error",
     cache: "no-store", headers: { "Content-Type": "application/json", Authorization: "Bearer " + key },
     body: JSON.stringify(body), signal: AbortSignal.timeout(25000) });
-  const result = await response.json();
+  let result;
+  try {
+    result = await response.json();
+  } catch (cause) {
+    throw Object.assign(Error("授权服务 " + path + " 返回了无法读取的响应，请稍后重试。", { cause }),
+      { status: 502 });
+  }
   if (!response.ok) throw Object.assign(Error(result.error || "授权服务暂不可用。"), { status: response.status });
   return result;
 }

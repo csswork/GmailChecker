@@ -110,7 +110,8 @@ test("real Chrome popup, local OAuth callback, silent refresh, Pub/Sub fanout, r
       if (path === "messages/already-read") body = { labelIds: ["INBOX"], payload: {headers: [{name:"From",value:"Bob"}]} };
       if (path === "messages") {
         if (u.searchParams.get("q") !== "in:inbox category:primary is:unread") throw Error("incorrect query");
-        body = { messages: f.unread ? [{id:"abc"}] : [] };
+        if (!f.unread) return Promise.resolve(new Response(null, { status: 204 }));
+        body = { messages: [{id:"abc"}] };
       }
       if (path === "messages/abc") body = { id:"abc", internalDate:String(Date.now()), snippet:"Example",
         payload:{headers:[{name:"From", value:"Alice"},{name:"Subject",value:"Hello"}]} };

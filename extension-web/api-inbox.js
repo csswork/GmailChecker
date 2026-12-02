@@ -19,7 +19,15 @@ export function gmailApi(getAccess) {
       error.status = response.status;
       throw error;
     }
-    return response.json();
+    // A partial messages.list response can be empty when neither requested field is present.
+    if (path === "messages" && response.status === 204) return {};
+    try {
+      return await response.json();
+    } catch (cause) {
+      const endpoint = path.split("/", 1)[0];
+      throw Object.assign(Error("Gmail 接口 " + endpoint + " 返回了无法读取的响应，稍后会自动重试。", { cause }),
+        { status: 502 });
+    }
   }
   const profile = () => request("profile", { fields: "emailAddress,historyId" });
   return {

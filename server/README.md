@@ -1,6 +1,6 @@
 # GmailChecker 独立授权服务
 
-首次连接真实 Gmail 账号，请从[本地配置指南](../docs/local-setup.md)开始。下文还包括模拟联调、部署变量和推送配置。
+首次连接真实 Gmail 账号，请从[本地配置指南](../docs/local-setup.html)开始。下文还包括模拟联调、部署变量和推送配置。
 
 发布方运行一个 Node 服务和一个持久化 SQLite 数据库。浏览器用 Google 的 OAuth 页面完成授权，Chrome 扩展用短期访问令牌直接查询 Gmail。服务器保存加密的刷新令牌、安装会话的哈希和推送订阅。服务器也会获得能读取邮箱的凭据，应按这个权限边界管理密钥和部署访问。Google 登录、Gmail 查询和 Web Push 都不需要常开的 Gmail 标签页。
 

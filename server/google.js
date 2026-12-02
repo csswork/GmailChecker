@@ -7,24 +7,30 @@ export const fail = (status, message) => Object.assign(new Error(message), { sta
 export function googleService(config) {
   const verifier = new OAuth2Client();
   const redirect = config.origin + "/oauth/callback";
-  async function token(params) {
-    const response = await fetch("https://oauth2.googleapis.com/token", {
-      method: "POST", body: new URLSearchParams({
-        client_id: config.clientId, client_secret: config.clientSecret, ...params
-      }), signal: AbortSignal.timeout(15000)
+  function request(url, options = {}) {
+    // Use the Google client's transport to honor HTTPS_PROXY from server/.env.
+    return verifier.transporter.request({
+      url, ...options, redirect: "error", validateStatus: () => true,
+      signal: AbortSignal.timeout(15000)
     });
-    const data = await response.json();
-    if (data.error === "invalid_grant") throw fail(401, "Google 授权已失效，请重新连接 Gmail。");
-    if (!response.ok || !data.access_token) throw fail(503, "Google 授权服务暂不可用。");
+  }
+  async function token(params) {
+    const { status, data } = await request("https://oauth2.googleapis.com/token", {
+      method: "POST", responseType: "json", data: new URLSearchParams({
+        client_id: config.clientId, client_secret: config.clientSecret, ...params
+      })
+    });
+    if (data?.error === "invalid_grant") throw fail(401, "Google 授权已失效，请重新连接 Gmail。");
+    if (status !== 200 || !data?.access_token) throw fail(503, "Google 授权服务暂不可用。");
     return data;
   }
   async function gmail(path, access, options = {}) {
-    const response = await fetch(gmailBase + "/" + path, {
-      ...options, headers: { Authorization: "Bearer " + access, "Content-Type": "application/json" },
-      signal: AbortSignal.timeout(15000)
+    const { status, data } = await request(gmailBase + "/" + path, {
+      ...options, responseType: "json",
+      headers: { Authorization: "Bearer " + access, "Content-Type": "application/json" }
     });
-    if (!response.ok) throw fail(503, "暂时无法读取 Gmail，请确认 API 已启用并稍后重试。");
-    return response.json();
+    if (status !== 200) throw fail(503, "暂时无法读取 Gmail，请确认 API 已启用并稍后重试。");
+    return data;
   }
   return {
     authorize(state, challenge) {
@@ -37,12 +43,12 @@ export function googleService(config) {
     exchange: (code, verifier) => token({ grant_type: "authorization_code", code, redirect_uri: redirect, code_verifier: verifier }),
     refresh: refresh => token({ grant_type: "refresh_token", refresh_token: refresh }),
     profile: access => gmail("profile?fields=emailAddress", access),
-    watch: access => gmail("watch", access, { method: "POST", body: JSON.stringify({ topicName: config.topic }) }),
+    watch: access => gmail("watch", access, { method: "POST", data: { topicName: config.topic } }),
     async revoke(refresh) {
-      const response = await fetch("https://oauth2.googleapis.com/revoke", {
-        method: "POST", body: new URLSearchParams({ token: refresh }), signal: AbortSignal.timeout(15000)
+      const { status, data } = await request("https://oauth2.googleapis.com/revoke", {
+        method: "POST", data: new URLSearchParams({ token: refresh })
       });
-      if (!response.ok && !(response.status === 400 && (await response.json()).error === "invalid_token")) {
+      if (status !== 200 && !(status === 400 && data?.error === "invalid_token")) {
         throw fail(503, "撤销授权暂未完成。");
       }
     },
