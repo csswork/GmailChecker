@@ -1,5 +1,6 @@
 import { createServer } from "node:http";
 import { fail } from "./google.js";
+import { publicPage, publicPageStyle } from "./public-pages.js";
 
 const finishScript = `history.replaceState(null, "", "/oauth/callback");
 const { extension, challenge, ticket } = document.body.dataset;
@@ -107,6 +108,15 @@ export function createHttp(config, broker) {
     try {
       const url = new URL(req.url, config.origin);
       if (req.method === "GET") {
+        const about = publicPage(url.pathname);
+        if (about) {
+          res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+          return res.end(about);
+        }
+        if (url.pathname === "/about.css") {
+          res.writeHead(200, { "Content-Type": "text/css; charset=utf-8" });
+          return res.end(publicPageStyle);
+        }
         if (url.pathname === "/oauth/start") {
           const flow = broker.start(url.searchParams.get("challenge"), url.searchParams.get("access") === "modify");
           res.writeHead(302, { Location: flow.location, "Set-Cookie": cookie + "=" + flow.cookie + "; Max-Age=600" + flags });

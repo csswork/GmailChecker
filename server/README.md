@@ -35,7 +35,7 @@ npm run test:browser
 | DATABASE | SQLite 文件路径，默认当前目录的 gmail.sqlite |
 | HOST / PORT | 默认 127.0.0.1 和 8787 |
 
-生产部署使用 HTTPS 反向代理、单实例服务、可写持久卷和稳定的密钥。部署到 Google Cloud 免费虚拟机的步骤见 [部署指南](../deploy/gcp/README.md)。备份数据库与密钥并分开保管。将回调查询串、Authorization、Cookie 和令牌从代理访问日志及错误追踪中排除。外部应用处于 Testing 且包含 Gmail 权限时刷新令牌七天到期。公开发布时按 Gmail 受限权限要求办理验证和适用的安全评估。[Google 离线授权](https://developers.google.com/identity/protocols/oauth2/web-server) · [Gmail 权限说明](https://developers.google.com/workspace/gmail/api/auth/scopes)
+生产部署使用 HTTPS 反向代理、单实例服务、可写持久卷和稳定的密钥。部署到 Google Cloud 免费虚拟机的步骤见 [部署手册](../deploy/gcp/README.md)。备份数据库与密钥并分开保管。将回调查询串、Authorization、Cookie 和令牌从代理访问日志及错误追踪中排除。外部应用处于 Testing 且包含 Gmail 权限时刷新令牌七天到期。公开发布时按 Gmail 受限权限要求办理验证和适用的安全评估。[Google 离线授权](https://developers.google.com/identity/protocols/oauth2/web-server) · [Gmail 权限说明](https://developers.google.com/workspace/gmail/api/auth/scopes)
 
 ## 启用秒级变更通知
 

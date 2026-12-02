@@ -1,0 +1,48 @@
+#!/usr/bin/env bash
+# Set configuration values for the GmailChecker service, then restart it.
+# Reads KEY=VALUE lines on stdin so secrets never appear in command lines or shell history.
+# Usage: printf 'GOOGLE_CLIENT_ID=...\n' | sudo gmailchecker-set-env
+set -euo pipefail
+
+ENV_FILE=${GMAILCHECKER_ENV:-/etc/gmailchecker/env}
+ALLOWED=" PUBLIC_ORIGIN EXTENSION_ID GOOGLE_CLIENT_ID GOOGLE_CLIENT_SECRET DATABASE HOST PORT PUBSUB_TOPIC PUBSUB_SUBSCRIPTION PUBSUB_IDENTITY PUBSUB_AUDIENCE VAPID_SUBJECT VAPID_PUBLIC_KEY VAPID_PRIVATE_KEY "
+
+[ -f "$ENV_FILE" ] || { echo "找不到 $ENV_FILE，请先运行 setup.sh。" >&2; exit 1; }
+work=$(mktemp)
+trap 'rm -f "$work" "$work.next"' EXIT
+cp "$ENV_FILE" "$work"
+
+changed=0
+while IFS= read -r line || [ -n "$line" ]; do
+  [ -z "$line" ] && continue
+  if [[ ! "$line" =~ ^([A-Z_]+)=(.+)$ ]]; then
+    echo "跳过一行格式无效的输入（应为 KEY=VALUE）。" >&2
+    continue
+  fi
+  key=${BASH_REMATCH[1]}
+  if [[ "$ALLOWED" != *" $key "* ]]; then
+    echo "跳过不支持的配置项 $key。TOKEN_KEY 只能手动修改。" >&2
+    continue
+  fi
+  # Replace the value, or a commented-out placeholder, and keep everything else.
+  grep -vE "^#? ?$key=" "$work" > "$work.next" || true
+  mv "$work.next" "$work"
+  printf '%s\n' "$line" >> "$work"
+  echo "已设置 $key"
+  changed=1
+done
+
+[ "$changed" -eq 1 ] || { echo "没有收到任何有效配置。" >&2; exit 1; }
+if [ "${GMAILCHECKER_ENV:-}" ]; then
+  cat "$work" > "$ENV_FILE"
+  exit 0
+fi
+install -o root -g gmailchecker -m 0640 "$work" "$ENV_FILE"
+systemctl restart gmailchecker
+sleep 2
+if systemctl is-active --quiet gmailchecker; then
+  echo "授权服务已重启。"
+else
+  echo "授权服务没有启动，查看日志：sudo journalctl -u gmailchecker -n 50" >&2
+  exit 1
+fi

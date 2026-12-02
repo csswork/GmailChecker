@@ -16,8 +16,8 @@ COPYFILE_DISABLE=1 tar --no-xattrs -C "$ROOT" -czf "$TMP/gmailchecker.tgz" \
   --exclude '*.sqlite' --exclude '*.sqlite-*' --exclude '*.test.*' --exclude .DS_Store \
   server deploy/gcp
 
-gcloud compute scp --zone "$ZONE" "$TMP/gmailchecker.tgz" "$VM":/tmp/gmailchecker.tgz
-gcloud compute ssh "$VM" --zone "$ZONE" --command "set -e
+gcloud compute scp --quiet --zone "$ZONE" "$TMP/gmailchecker.tgz" "$VM":/tmp/gmailchecker.tgz
+gcloud compute ssh "$VM" --quiet --zone "$ZONE" --command "set -e
 rm -rf /tmp/gmailchecker && mkdir /tmp/gmailchecker
 tar -xzf /tmp/gmailchecker.tgz -C /tmp/gmailchecker
 sudo DOMAIN='$DOMAIN' bash /tmp/gmailchecker/deploy/gcp/setup.sh /tmp/gmailchecker/server

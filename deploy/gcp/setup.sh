@@ -95,11 +95,12 @@ EOF
 fi
 
 install -m 0644 "$HERE/gmailchecker.service" /etc/systemd/system/gmailchecker.service
+install -m 0755 "$HERE/gmailchecker-set-env" /usr/local/sbin/gmailchecker-set-env
 systemctl daemon-reload
 systemctl enable gmailchecker >/dev/null 2>&1
 
 if grep -Eq '^GOOGLE_CLIENT_(ID|SECRET)=$' "$ENV_FILE"; then
-  echo "请先填写 $ENV_FILE 里的 GOOGLE_CLIENT_ID 和 GOOGLE_CLIENT_SECRET，再运行：sudo systemctl restart gmailchecker"
+  echo "还缺 GOOGLE_CLIENT_ID 和 GOOGLE_CLIENT_SECRET。用 gmailchecker-set-env 写入后服务会自动启动，见部署手册第 6 步。"
   exit 0
 fi
 systemctl restart gmailchecker
