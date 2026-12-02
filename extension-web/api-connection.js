@@ -1,4 +1,5 @@
 import { serviceOrigin } from "./service-origin.js";
+import { accessKey, accountKey, readApiAccounts } from "./api-accounts.js";
 
 const b64 = bytes => btoa(String.fromCharCode(...bytes)).replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "");
 const secret = () => b64(crypto.getRandomValues(new Uint8Array(32)));
@@ -19,11 +20,14 @@ async function call(path, key, body = {}) {
   return result;
 }
 
-export async function beginConnection() {
+export async function beginConnection(expectedEmail) {
   const local = chrome.storage.local;
   await local.setAccessLevel({ accessLevel: "TRUSTED_CONTEXTS" });
-  const { apiBinding, connectFlow, disconnectKey } = await local.get(["apiBinding", "connectFlow", "disconnectKey"]);
-  if (disconnectKey) await finishDisconnect(disconnectKey);
+  const { connectFlow, watch } = await local.get(["connectFlow", "watch"]);
+  const accounts = await readApiAccounts();
+  const existing = accounts.find(account => account.email === expectedEmail);
+  if (expectedEmail && !existing) throw Error("找不到要重新连接的邮箱。");
+  expectedEmail ||= accounts.length ? null : watch?.email || null;
   try {
     const response = await fetch(serviceOrigin + "/settings", { credentials: "omit", redirect: "error",
       cache: "no-store", signal: AbortSignal.timeout(4000) });
@@ -33,51 +37,54 @@ export async function beginConnection() {
   }
   const verifier = secret();
   const challenge = b64(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier))));
-  await local.set({ connectFlow: { verifier, challenge, key: apiBinding?.key || connectFlow?.key || secret(), at: Date.now() } });
+  const retryKey = connectFlow?.email === expectedEmail ? connectFlow.key : null;
+  const key = existing?.key || retryKey || secret();
+  await local.set({ connectFlow: { verifier, challenge, key, email: expectedEmail, at: Date.now() } });
   await chrome.tabs.create({ url: serviceOrigin + "/oauth/start?challenge=" + challenge });
 }
 
 export async function exchangeConnection(message) {
   const local = chrome.storage.local;
-  const { connectFlow: flow, watch } = await local.get(["connectFlow", "watch"]);
+  const { connectFlow: flow, apiDisconnects = [] } = await local.get(["connectFlow", "apiDisconnects"]);
   if (!flow || flow.challenge !== message.challenge || Date.now() - flow.at > 600000) throw Error("此连接请求已过期。");
   const { email } = await call("/exchange", flow.key, {
-    ticket: message.ticket, verifier: flow.verifier, expectedEmail: watch?.email || null
+    ticket: message.ticket, verifier: flow.verifier, expectedEmail: flow.email ?? null
   });
-  await chrome.storage.session.remove("apiAccess");
-  await local.set({ apiBinding: { email, key: flow.key }, apiActivating: true, needsAuth: false, pushReady: false });
-  await local.remove(["connectFlow", "pushRetry", "apiRetry"]);
+  const accounts = await readApiAccounts();
+  const previous = accounts.find(account => account.email === email);
+  const account = { ...previous, email, key: flow.key, needsAuth: false, issue: "", pushReady: false,
+    pushRetry: null, retry: null };
+  await chrome.storage.session.remove(accessKey(email));
+  if (previous?.key && previous.key !== flow.key) apiDisconnects.push(previous.key);
+  await local.set({
+    apiAccounts: previous ? accounts.map(item => item.email) : [...accounts.map(item => item.email), email],
+    apiDisconnects, [accountKey(email)]: account
+  });
+  await local.remove("connectFlow");
+  return account.email;
 }
 
 export async function getAccess(binding, force) {
-  const { apiAccess: cachedToken } = await chrome.storage.session.get("apiAccess");
+  const key = accessKey(binding.email);
+  const { [key]: cachedToken } = await chrome.storage.session.get(key);
   if (!force && cachedToken?.key === binding.key && cachedToken.until > Date.now() + 60000) return cachedToken.token;
-  try {
-    const result = await call("/token", binding.key);
-    if (result.email !== binding.email || !result.accessToken) throw Error("授权服务返回的邮箱不匹配。");
-    await chrome.storage.session.set({ apiAccess: { key: binding.key, token: result.accessToken, until: Date.now() + result.expiresIn * 1000 } });
-    return result.accessToken;
-  } catch (error) {
-    if (error.status === 401) await chrome.storage.local.set({ needsAuth: true });
-    throw error;
-  }
+  const result = await call("/token", binding.key);
+  if (result.email !== binding.email || !result.accessToken) throw Error("授权服务返回的邮箱不匹配。");
+  await chrome.storage.session.set({ [key]: { key: binding.key, token: result.accessToken, until: Date.now() + result.expiresIn * 1000 } });
+  return result.accessToken;
 }
 
 export async function finishDisconnect(key) {
   if (key) await call("/disconnect", key);
-  await chrome.storage.session.remove("apiAccess");
-  await chrome.storage.local.remove("disconnectKey");
 }
 
 export async function configurePush(binding, ready, retryAt) {
-  if (retryAt > Date.now()) return Boolean(ready);
-  const local = chrome.storage.local;
+  if (retryAt > Date.now()) return { pushReady: Boolean(ready), pushRetry: retryAt };
   try {
     // Chrome 120 requires a user-visible notification for every push, including read-state changes.
     const major = Number(navigator.userAgent.match(/Chrome\/(\d+)/)?.[1]);
     if (!(major >= 121) || !self.registration.pushManager) {
-      await local.set({ pushReady: false, pushRetry: Date.now() + 86400000 });
-      return false;
+      return { pushReady: false, pushRetry: Date.now() + 86400000 };
     }
     const response = await fetch(serviceOrigin + "/settings", { credentials: "omit", redirect: "error", signal: AbortSignal.timeout(8000) });
     if (!response.ok) throw Error();
@@ -94,10 +101,8 @@ export async function configurePush(binding, ready, retryAt) {
       subscription ??= await manager.subscribe({ userVisibleOnly: false, applicationServerKey: key });
       ({ enabled } = await call("/subscribe", binding.key, subscription.toJSON()));
     }
-    await local.set({ pushReady: enabled, pushRetry: Date.now() + (enabled ? 86400000 : 3600000) });
-    return enabled;
+    return { pushReady: enabled, pushRetry: Date.now() + (enabled ? 86400000 : 3600000) };
   } catch {
-    await local.set({ pushReady: false, pushRetry: Date.now() + 900000 });
-    return false;
+    return { pushReady: false, pushRetry: Date.now() + 900000 };
   }
 }
