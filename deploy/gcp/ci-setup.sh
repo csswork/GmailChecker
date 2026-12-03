@@ -25,7 +25,8 @@ g services enable iamcredentials.googleapis.com sts.googleapis.com iap.googleapi
 g iam workload-identity-pools describe "$POOL" --location=global >/dev/null 2>&1 ||
   g iam workload-identity-pools create "$POOL" --location=global --display-name="GitHub Actions"
 # Only the production environment of this repository (pinned by numeric ID, which survives renames) on main.
-CONDITION="assertion.repository_id=='$REPO_ID' && assertion.ref=='refs/heads/main' && assertion.sub=='repo:$REPO:environment:$ENVIRONMENT'"
+# Match the environment claim, not sub: sub's format changes with the repo's OIDC settings (e.g. immutable subjects).
+CONDITION="assertion.repository_id=='$REPO_ID' && assertion.ref=='refs/heads/main' && assertion.environment=='$ENVIRONMENT'"
 if g iam workload-identity-pools providers describe "$PROVIDER" --location=global --workload-identity-pool="$POOL" >/dev/null 2>&1; then
   g iam workload-identity-pools providers update-oidc "$PROVIDER" --location=global --workload-identity-pool="$POOL" \
     --attribute-condition="$CONDITION"
