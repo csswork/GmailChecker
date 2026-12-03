@@ -108,10 +108,10 @@ export function createHttp(config, broker) {
     try {
       const url = new URL(req.url, config.origin);
       if (req.method === "GET") {
-        const about = publicPage(url.pathname);
+        const about = publicPage(url.pathname, { acceptLanguage: req.headers["accept-language"], lang: url.searchParams.get("lang") });
         if (about) {
-          res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
-          return res.end(about);
+          res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Content-Language": about.lang === "zh" ? "zh-CN" : "en", Vary: "Accept-Language" });
+          return res.end(about.html);
         }
         if (url.pathname === "/about.css") {
           res.writeHead(200, { "Content-Type": "text/css; charset=utf-8" });

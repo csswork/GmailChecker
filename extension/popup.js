@@ -372,11 +372,22 @@ async function openMail(email, id, inboxLink, entry) {
     showSender(from);
     $("mail-body").textContent = (html ? plainHtml(body) : body) || "暂无可显示的正文。";
     renderMailControls();
+    // Reading the message here counts as reading it, as in Gmail.
+    if (mail.detail.unread && canModify) void markOpenedRead(mail);
   } catch (error) {
     if (openedMail !== mail) return;
     $("mail-subject").textContent = "暂时无法读取邮件";
     $("mail-body").textContent = "";
     mailStatus(error.message);
+  }
+}
+
+async function markOpenedRead(mail) {
+  try {
+    Object.assign(mail.detail, await mailRequest("mark-read", mail));
+    if (openedMail === mail) renderMailControls();
+  } catch (error) {
+    if (openedMail === mail) mailStatus("未能自动标为已读：" + error.message);
   }
 }
 

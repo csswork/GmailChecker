@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { randomBytes, createHash } from "node:crypto";
 import { createBroker } from "./broker.js";
 import { modifyScope, scope, fail } from "./google.js";
+import { pickLanguage, publicPage } from "./public-pages.js";
 
 const secret = () => randomBytes(32).toString("base64url");
 const digest = value => createHash("sha256").update(value).digest("base64url");
@@ -84,4 +85,23 @@ test("write access requires a matching consent and stays scoped to the upgraded 
   const writable = await broker.access(legacy.key);
   assert.deepEqual([readOnly.canModify, readOnly.accessToken], [false, "test-refresh"]);
   assert.deepEqual([writable.canModify, writable.accessToken], [true, "modify-refresh"]);
+});
+
+test("public pages follow the browser language and honor ?lang", () => {
+  assert.equal(pickLanguage("zh-CN,zh;q=0.9,en;q=0.8"), "zh");
+  assert.equal(pickLanguage("en-US,en;q=0.9,zh-CN;q=0.8"), "en");
+  assert.equal(pickLanguage("zh-TW;q=0.5,en;q=0.9"), "en");
+  assert.equal(pickLanguage("fr-FR,fr;q=0.9"), "en");
+  assert.equal(pickLanguage("fr,zh;q=0.4"), "zh");
+  assert.equal(pickLanguage("zh;q=0,en"), "en");
+  assert.equal(pickLanguage(undefined), "zh");
+  const en = publicPage("/privacy", { acceptLanguage: "en-US" });
+  assert.equal(en.lang, "en");
+  assert.match(en.html, /<html lang="en">/);
+  assert.match(en.html, /Limited Use/);
+  const zh = publicPage("/terms", { acceptLanguage: "en-US", lang: "zh" });
+  assert.equal(zh.lang, "zh");
+  assert.match(zh.html, /使用条款/);
+  assert.match(zh.html, /href="\/\?lang=zh"/);
+  assert.equal(publicPage("/missing"), undefined);
 });
