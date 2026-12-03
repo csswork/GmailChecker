@@ -96,6 +96,7 @@ fi
 
 install -m 0644 "$HERE/gmailchecker.service" /etc/systemd/system/gmailchecker.service
 install -m 0755 "$HERE/gmailchecker-set-env" /usr/local/sbin/gmailchecker-set-env
+install -m 0755 "$HERE/gmailchecker-deploy" /usr/local/sbin/gmailchecker-deploy
 systemctl daemon-reload
 systemctl enable gmailchecker >/dev/null 2>&1
 

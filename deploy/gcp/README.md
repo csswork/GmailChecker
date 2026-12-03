@@ -325,7 +325,7 @@ gcloud compute ssh gmailchecker --project=gmailchecker-516500 \
 
 | 操作 | 命令 |
 |---|---|
-| 更新服务器代码 | 按 `deploy/gcp/push.sh` 的打包规则准备源码，通过 `scp` 的 `gmailchecker` 别名上传，再用 SSH 运行第 5 步的 `setup.sh`。在生产环境运行 `push.sh` 前，为脚本中的 `gcloud compute scp` 和 `gcloud compute ssh` 指定项目 `gmailchecker-516500` 并加上 `--tunnel-through-iap`。 |
+| 更新服务器代码 | 推送到 `main` 后由 GitHub Actions 自动部署，见[自动部署](#参考自动部署)。需要手动更新时，按 `deploy/gcp/push.sh` 的打包规则准备源码，通过 `scp` 的 `gmailchecker` 别名上传，再用 SSH 运行第 5 步的 `setup.sh`。在生产环境运行 `push.sh` 前，为脚本中的 `gcloud compute scp` 和 `gcloud compute ssh` 指定项目 `gmailchecker-516500` 并加上 `--tunnel-through-iap`。 |
 | 查看服务状态 | `ssh gmailchecker 'systemctl status gmailchecker --no-pager'` |
 | 查看服务日志 | `ssh gmailchecker 'sudo journalctl -u gmailchecker -n 100 --no-pager'` |
 | 查看隧道状态 | `ssh gmailchecker 'systemctl status cloudflared --no-pager'` |
@@ -343,6 +343,36 @@ ssh gmailchecker 'sudo sh -c "cd /opt/gmailchecker && mv server server.bad && mv
 ```bash
 ssh gmailchecker 'sudo apt-get install -y -qq sqlite3 && sudo sqlite3 /var/lib/gmailchecker/gmail.sqlite ".backup /tmp/gmail-backup.sqlite" && sudo chown "$USER" /tmp/gmail-backup.sqlite'
 scp gmailchecker:/tmp/gmail-backup.sqlite ./gmail-backup.sqlite
+```
+
+## 参考：自动部署
+
+`.github/workflows/deploy.yml` 在推送到 `main` 且改动涉及 `server/`、`deploy/gcp/` 或该工作流时运行，也可以在 GitHub 的 Actions 页面手动运行。它先运行全部测试，测试通过后执行以下步骤：
+
+1. 以 GitHub 的 OIDC 令牌通过 Workload Identity Federation 换取服务账号 `gmailchecker-deploy` 的临时凭据。
+2. 按 `push.sh` 的规则打包。
+3. 经 IAP 通道用部署密钥登录虚拟机上的 `gmailchecker-deploy` 用户。
+4. 核验 `https://gmail.haibo.dev`。
+
+权限边界：
+
+- 只有本仓库 `production` 环境在 `main` 上的任务能换到凭据。条件按仓库数字 ID 匹配，仓库改名后依然有效。
+- 服务账号只有 `roles/iap.tunnelResourceAccessor` 和 `roles/compute.viewer`，不能修改虚拟机或其他 Google Cloud 资源。
+- 部署密钥在 `authorized_keys` 中被限定为只能运行 `sudo gmailchecker-deploy`。该命令从标准输入读取代码包，再调用 `setup.sh`。它不能读取 `/etc/gmailchecker/env`，也不能修改配置。
+- 部署密钥只保存在 GitHub 的 `production` 环境密钥 `DEPLOY_SSH_KEY` 中，本机不保留副本。
+
+首次启用时，在已配置的开发 Mac 上从仓库根目录运行一次。需要 gcloud 已登录项目所有者账号、`ssh gmailchecker` 可用，并且 `gh` 已用仓库管理员身份登录：
+
+```bash
+bash deploy/gcp/ci-setup.sh
+```
+
+脚本可以重复运行。重复运行时，已有资源保持不变，部署密钥会换成新的，可用于定期轮换。部署失败时，先在 Actions 日志中查看失败的步骤。服务已更新但无法正常运行时，按[日常维护](#参考日常维护)中的方法回滚到 `server.old`。
+
+停用自动部署：在 GitHub 删除 `production` 环境，并在虚拟机上运行以下命令：
+
+```bash
+ssh gmailchecker 'sudo rm -f /etc/sudoers.d/gmailchecker-deploy && sudo userdel -r gmailchecker-deploy'
 ```
 
 ## 参考：问题排查

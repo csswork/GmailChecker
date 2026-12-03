@@ -27,5 +27,6 @@ node --test tests/*.test.mjs server/broker.test.js
 
 - 线上服务是 `https://gmail.haibo.dev`。虚拟机 `gmailchecker` 位于 Google Cloud 项目 `gmailchecker-516500` 的 `us-west1-b`，通过 Cloudflare Tunnel 对公网提供 HTTPS。
 - 在已配置的开发 Mac 上运行 `ssh gmailchecker`。该别名通过 Google Cloud IAP 连接，使用本机 `~/.ssh/gmailchecker_ed25519` 中的专用私钥。公钥登记在该虚拟机上，22 端口只允许 IAP 流量。
+- 推送到 `main` 且改动涉及 `server/` 或 `deploy/gcp/` 时，GitHub Actions 会自动测试并部署，见[部署手册的自动部署](deploy/gcp/README.md#参考自动部署)。
 - 接手排查时先运行 `ssh gmailchecker 'systemctl is-active gmailchecker cloudflared'`。两行 `active` 代表授权服务和隧道进程都在运行。公网核验和备用登录方式见[部署手册的日常维护](deploy/gcp/README.md#参考日常维护)。
 - 私钥留在 `~/.ssh`，不要读取到工具输出、复制到仓库或上传到服务器。若本机 CLI 登录过期，请用户重新完成 Google 授权。

@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+# Install the service code from a tarball on stdin (made like push.sh does), then restart the service.
+# It is the only command the GitHub Actions deploy key may run, through sudo.
+# Usage: sudo gmailchecker-deploy < gmailchecker.tgz
+set -euo pipefail
+
+[ "$(id -u)" -eq 0 ] || { echo "请用 sudo 运行。" >&2; exit 1; }
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+
+# Reject oversized uploads; the packed service is well under 1 MB.
+head -c 20000000 > "$work/upload.tgz"
+mkdir "$work/src"
+tar -xzf "$work/upload.tgz" -C "$work/src" --no-same-owner --no-same-permissions
+[ -f "$work/src/deploy/gcp/setup.sh" ] && [ -f "$work/src/server/index.js" ] || { echo "上传的包不完整。" >&2; exit 1; }
+
+DOMAIN=${DOMAIN:-gmail.haibo.dev} bash "$work/src/deploy/gcp/setup.sh" "$work/src/server"

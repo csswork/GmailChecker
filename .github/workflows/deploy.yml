@@ -1,0 +1,91 @@
+# Deploy the OAuth service to the gmailchecker VM on every push to main that touches it.
+# One-time setup: deploy/gcp/ci-setup.sh (see deploy/gcp/README.md, "自动部署").
+name: Deploy
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "server/**"
+      - "deploy/gcp/**"
+      - ".github/workflows/deploy.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Never run two deploys at once; a newer push waits for the current one.
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: server/package-lock.json
+      - run: npm ci --prefix server
+      - run: node --test tests/*.test.mjs server/broker.test.js
+
+  deploy:
+    needs: test
+    runs-on: ubuntu-latest
+    environment: production
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      PROJECT: gmailchecker-516500
+      ZONE: us-west1-b
+      VM: gmailchecker
+      DOMAIN: gmail.haibo.dev
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ vars.GCP_WORKLOAD_PROVIDER }}
+          service_account: ${{ vars.GCP_DEPLOY_SERVICE_ACCOUNT }}
+
+      - uses: google-github-actions/setup-gcloud@v2
+
+      # Same contents as deploy/gcp/push.sh: no secrets, databases, dependencies or tests.
+      - name: Pack service
+        run: |
+          tar -czf "$RUNNER_TEMP/gmailchecker.tgz" \
+            --exclude node_modules --exclude '.env' --exclude '.env.*' \
+            --exclude '*.sqlite' --exclude '*.sqlite-*' --exclude '*.test.*' --exclude .DS_Store \
+            server deploy/gcp
+
+      - name: Deploy over IAP
+        env:
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ vars.DEPLOY_KNOWN_HOSTS }}
+        run: |
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$DEPLOY_SSH_KEY" > ~/.ssh/deploy_key
+          printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          chmod 600 ~/.ssh/deploy_key ~/.ssh/known_hosts
+          # The VM's authorized_keys pins this key to "sudo gmailchecker-deploy", which reads the tarball from stdin.
+          ssh -i ~/.ssh/deploy_key -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
+            -o HostKeyAlias="$VM" -o ServerAliveInterval=30 \
+            -o ProxyCommand="gcloud compute start-iap-tunnel $VM 22 --listen-on-stdin --project=$PROJECT --zone=$ZONE --verbosity=warning" \
+            gmailchecker-deploy@"$VM" < "$RUNNER_TEMP/gmailchecker.tgz"
+
+      - name: Check public site
+        run: |
+          for attempt in 1 2 3 4 5; do
+            if curl -fsS "https://$DOMAIN/settings" && curl -fsS -o /dev/null "https://$DOMAIN/"; then echo; exit 0; fi
+            sleep 5
+          done
+          echo "公网检查失败。回滚方法见 deploy/gcp/README.md。" >&2
+          exit 1
+
+      - name: Remove key
+        if: always()
+        run: rm -f ~/.ssh/deploy_key
